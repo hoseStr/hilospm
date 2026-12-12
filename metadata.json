@@ -1,0 +1,10 @@
+{
+  "name": "Remix HiloSPM",
+  "description": "Centraliza flujos de trabajo, gestiona sprints y automatiza tareas mediante voz para equipos de desarrollo ágiles.",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
