@@ -1,43 +1,231 @@
 @import "tailwindcss";
 
+/*
+ * Sistema de color de HiloSPM.
+ * Los componentes usan solo tokens semánticos (bg-surface, text-ink-3, bg-brand…); cada tema
+ * define sus valores. Contrastes revisados con WCAG 2.2 AA: texto ≥ 4.5:1 sobre las superficies
+ * donde se usa y bordes de campos ≥ 3:1.
+ *
+ * Tema claro por defecto (más cómodo con luz de día y en jornadas largas); tema oscuro opcional.
+ * El tema se elige en el menú de usuario y se guarda en el navegador (data-theme en <html>).
+ */
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
+:root {
+  color-scheme: light;
+  /* Superficies */
+  --canvas: #f3f4f6;
+  --surface: #ffffff;
+  --surface-2: #f7f8fa;
+  --surface-3: #eceef2;
+  --line: #e1e4ea;
+  --line-strong: #848d9c;
+  /* Texto: principal, secundario, terciario y tenue */
+  --ink: #1d2430;
+  --ink-2: #394252;
+  --ink-3: #566070;
+  --ink-4: #646d7c;
+  /* Marca (índigo sereno) */
+  --brand: #5345d0;
+  --brand-hover: #4536b8;
+  --brand-ink: #4536b8;
+  --brand-soft: #eeecfc;
+  --brand-line: #c9c3f5;
+  --on-brand: #ffffff;
+  /* Estados */
+  --success: #17784b;
+  --success-soft: #e6f5ec;
+  --success-line: #b5e0c8;
+  --success-solid: #1f9a62;
+  --warning: #8a5600;
+  --warning-soft: #fdf3de;
+  --warning-line: #f1d49a;
+  --warning-solid: #e0a325;
+  --danger: #b42d42;
+  --danger-soft: #fcebee;
+  --danger-line: #f2c0c8;
+  --danger-solid: #d0455a;
+  --info: #1b65a6;
+  --info-soft: #e7f1fb;
+  --info-line: #bcd8f2;
+  --info-solid: #2f80c9;
+  /* Categorías extra para las áreas técnicas */
+  --pink: #a3306f;
+  --pink-soft: #fbeaf3;
+  --pink-line: #f0c2db;
+  --orange: #9a4a12;
+  --orange-soft: #fdeee2;
+  --orange-line: #f3cda9;
+  --shadow-card: 0 1px 2px rgb(16 24 40 / 0.06), 0 1px 3px rgb(16 24 40 / 0.04);
+  --shadow-pop: 0 12px 32px -8px rgb(16 24 40 / 0.18);
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --canvas: #14161b;
+  --surface: #1b1e25;
+  --surface-2: #21252d;
+  --surface-3: #2a2f39;
+  --line: #2e333d;
+  --line-strong: #6d7583;
+  --ink: #e4e7ec;
+  --ink-2: #c4c9d2;
+  --ink-3: #a0a7b3;
+  --ink-4: #939ba8;
+  --brand: #5f52e0;
+  --brand-hover: #6f63ea;
+  --brand-ink: #b1aaff;
+  --brand-soft: #272450;
+  --brand-line: #4a4590;
+  --on-brand: #ffffff;
+  --success: #62d29c;
+  --success-soft: #16301f;
+  --success-line: #2a5a3e;
+  --success-solid: #2fa36b;
+  --warning: #efbe5e;
+  --warning-soft: #33290f;
+  --warning-line: #5e4a1e;
+  --warning-solid: #d9a133;
+  --danger: #f38c99;
+  --danger-soft: #3a1d23;
+  --danger-line: #6a2e38;
+  --danger-solid: #d0455a;
+  --info: #7db9f0;
+  --info-soft: #172a3d;
+  --info-line: #2b4c6e;
+  --info-solid: #3b86cc;
+  --pink: #f29cc9;
+  --pink-soft: #3a1b2c;
+  --pink-line: #6b2f50;
+  --orange: #f3ad78;
+  --orange-soft: #3a2414;
+  --orange-line: #6b4120;
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.3);
+  --shadow-pop: 0 16px 40px -12px rgb(0 0 0 / 0.6);
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-ink-4: var(--ink-4);
+  --color-brand: var(--brand);
+  --color-brand-hover: var(--brand-hover);
+  --color-brand-ink: var(--brand-ink);
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-line: var(--brand-line);
+  --color-on-brand: var(--on-brand);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-success-line: var(--success-line);
+  --color-success-solid: var(--success-solid);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-warning-line: var(--warning-line);
+  --color-warning-solid: var(--warning-solid);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-danger-line: var(--danger-line);
+  --color-danger-solid: var(--danger-solid);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --color-info-line: var(--info-line);
+  --color-info-solid: var(--info-solid);
+  --color-pink: var(--pink);
+  --color-pink-soft: var(--pink-soft);
+  --color-pink-line: var(--pink-line);
+  --color-orange: var(--orange);
+  --color-orange-soft: var(--orange-soft);
+  --color-orange-line: var(--orange-line);
+  --shadow-card: var(--shadow-card);
+  --shadow-pop: var(--shadow-pop);
+  --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+}
+
 @layer base {
+  html {
+    background: var(--canvas);
+  }
   body {
-    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background: var(--canvas);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-feature-settings: 'cv11', 'ss01';
   }
-  
-  code, pre, .font-mono {
-    font-family: 'JetBrains Mono', monospace;
+  ::selection {
+    background: var(--brand);
+    color: var(--on-brand);
+  }
+  :focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+  }
+  select option {
+    background: var(--surface);
+    color: var(--ink);
   }
 }
 
-/* Custom sleek scrollbar */
+/* Barra de desplazamiento discreta */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
 }
-
 ::-webkit-scrollbar-track {
   background: transparent;
 }
-
 ::-webkit-scrollbar-thumb {
-  background: rgba(168, 85, 247, 0.25);
+  background: var(--line);
   border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
 }
-
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(168, 85, 247, 0.5);
+  background: var(--line-strong);
+  background-clip: padding-box;
 }
 
 @keyframes pulseGlow {
-  0%, 100% {
-    box-shadow: 0 0 15px rgba(168, 85, 247, 0.4);
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--brand) 35%, transparent);
   }
   50% {
-    box-shadow: 0 0 35px rgba(168, 85, 247, 0.7);
+    box-shadow: 0 0 0 14px color-mix(in srgb, var(--brand) 0%, transparent);
   }
 }
 
 .glow-voice-active {
   animation: pulseGlow 2s infinite ease-in-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/*
+ * Campos de formulario: borde con contraste 3:1 sobre la superficie (WCAG 1.4.11).
+ * Va fuera de @layer para imponerse a border-line sin tocar cada componente; el foco usa la marca.
+ */
+:where(input:not([type='checkbox'], [type='radio'], [type='range'], [type='file']), select, textarea)[class*='border']:not(:focus) {
+  border-color: var(--line-strong);
+}
+:where(input, select, textarea)[class*='border']:focus {
+  border-color: var(--brand);
+}
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--brand);
 }

@@ -24,14 +24,14 @@ export const ToastStack: React.FC<ToastStackProps> = ({ toasts, onDismiss }) => 
       return (
         <div
           key={toast.id}
-          className={`pointer-events-auto flex items-center gap-2.5 px-4 py-3 bg-[#17192a] border text-white text-xs rounded-xl shadow-2xl max-w-sm w-full sm:w-auto ${
-            warning ? 'border-amber-600/60' : 'border-purple-600/60'
+          className={`pointer-events-auto flex items-center gap-2.5 px-4 py-3 bg-surface border text-ink text-xs rounded-xl shadow-pop max-w-sm w-full sm:w-auto ${
+            warning ? 'border-warning-solid' : 'border-brand'
           }`}
         >
           {warning ? (
-            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+            <AlertTriangle className="w-4 h-4 text-warning shrink-0" />
           ) : (
-            <CheckCircle2 className="w-4 h-4 text-purple-400 shrink-0" />
+            <CheckCircle2 className="w-4 h-4 text-brand-ink shrink-0" />
           )}
           <span className="font-medium flex-1">{toast.message}</span>
           {toast.action && (
@@ -40,12 +40,12 @@ export const ToastStack: React.FC<ToastStackProps> = ({ toasts, onDismiss }) => 
                 toast.action!.onClick();
                 onDismiss(toast.id);
               }}
-              className="px-2 py-1 rounded-md text-[11px] font-semibold text-purple-200 bg-purple-900/60 hover:bg-purple-800 border border-purple-700/50"
+              className="px-2 py-1 rounded-md text-[11px] font-semibold text-brand-ink bg-brand-soft hover:bg-brand-soft border border-brand-line"
             >
               {toast.action.label}
             </button>
           )}
-          <button onClick={() => onDismiss(toast.id)} className="text-slate-400 hover:text-white" aria-label="Cerrar aviso">
+          <button onClick={() => onDismiss(toast.id)} className="text-ink-3 hover:text-ink" aria-label="Cerrar aviso">
             <X className="w-3.5 h-3.5" />
           </button>
         </div>

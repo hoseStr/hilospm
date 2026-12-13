@@ -24,6 +24,7 @@ import { invitationsRouter } from './server/invitations.ts';
 import { mailEnabled } from './server/mailer.ts';
 import { aiHealth, aiRouter, hasRealKey } from './server/ai.ts';
 import { rateLimit } from './server/http.ts';
+import { runScheduledReports } from './server/communications.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -38,6 +39,8 @@ app.get('/api/health', aiHealth);
 
 app.use('/api', requireUser);
 app.use(['/api/requirements', '/api/voice-command'], rateLimit(20));
+// Actas con IA y correos de actas o reportes.
+app.use(/^\/api\/projects\/[^/]+\/(meetings\/[^/]+\/minutes(\/send)?|reports\/progress\/send)$/, rateLimit(10, 'Demasiadas actas o reportes seguidos. Espera un minuto.'));
 // Cada consulta de disponibilidad llama a Google una vez por miembro.
 app.use(/^\/api\/projects\/[^/]+\/(availability|meetings)$/, rateLimit(30, 'Demasiadas consultas al calendario. Espera un minuto.'));
 app.use('/api', workspaceRouter, invitationsRouter, boardRouter, aiRouter);
@@ -62,6 +65,10 @@ async function start() {
 
   cleanup();
   setInterval(cleanup, 6 * 60 * 60 * 1000).unref();
+  // Reportes semanales automáticos: se revisa cada hora (los viernes desde las 16:00).
+  const scheduled = () => runScheduledReports().catch((err) => console.error('[reportes]', err));
+  scheduled();
+  setInterval(scheduled, 60 * 60 * 1000).unref();
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`HiloSPM escuchando en http://localhost:${PORT}`);

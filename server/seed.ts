@@ -4,6 +4,7 @@
  * Las fechas se calculan respecto a hoy para que la demo nunca se vea vieja.
  */
 import { newId, nowISO, run, transaction } from './db.ts';
+import { seedDemoCommunications } from './communications.ts';
 
 const DAY = 864e5;
 const dateOnly = (offsetDays: number) => {
@@ -103,6 +104,19 @@ const DEMO_MEMBERS = [
 
 type MemberKey = (typeof DEMO_MEMBERS)[number]['key'];
 
+const DEMO_REQUIREMENTS_NOTES = `Transcripción (resumen) — Levantamiento con finanzas del cliente.
+Laura (finanzas): Hoy conciliamos a mano: bajamos el extracto del banco en CSV y lo cruzamos en Excel con los pagos de la plataforma. Nos toma dos horas diarias.
+Sofía: ¿Qué necesitarían primero?
+Laura: Poder subir el extracto CSV y que el sistema enlace solo cada pago con su movimiento. Lo que no cuadre en 48 horas debería quedar marcado como pendiente.
+Mateo: El extracto trae referencia, fecha y valor, con eso podemos cruzar.
+Laura: Y una pantalla donde veamos lo pendiente, filtrar por fechas y exportar. El reporte mensual para el comité es importante, pero puede esperar a una segunda fase.
+Sofía: Antes de cada despliegue haremos pruebas del flujo completo para no romper la conciliación.`;
+
+const DEMO_DAILY_NOTES = `Mateo: Terminé los índices de PostgreSQL; hoy reviso el pipeline de CI que quedó en revisión.
+Camila: Sigo con la entrada por voz; me bloquea el permiso del micrófono en Safari, lo investigo hoy.
+Lucas: Empiezo la suite end-to-end con Playwright. Necesito que alguien me revise el primer PR.
+Sofía: Acordamos que Lucas y Camila revisan juntos el tema de Safari después de la daily. Mateo revisará el PR de Lucas mañana.`;
+
 /** Rellena un proyecto con sprints, tareas, reuniones e historial de ejemplo. */
 export function seedDemoProjectData(projectId: string, memberIds: Record<MemberKey, string>) {
   const sprint = (name: string, goal: string, start: string, end: string, status: string, position: number, backlog = 0) => {
@@ -131,7 +145,7 @@ export function seedDemoProjectData(projectId: string, memberIds: Record<MemberK
     'planning',
     2
   );
-  sprint('Backlog General del Producto', 'Bandeja de requerimientos sin asignar a sprint específico.', '—', '—', 'planning', 99, 1);
+  const backlog = sprint('Backlog General del Producto', 'Bandeja de requerimientos sin asignar a sprint específico.', '—', '—', 'planning', 99, 1);
 
   const tasks: [string, string, string, string, number, string, MemberKey, string[], number][] = [
     ['Migrar base de datos a PostgreSQL 16 y crear índices', 'Actualizar esquemas de usuarios y tareas con constraints de unicidad y optimización de consultas.', 'in_progress', s14, 5, 'alta', 'mateo', ['Database', 'PostgreSQL', 'Performance'], -5],
@@ -142,11 +156,20 @@ export function seedDemoProjectData(projectId: string, memberIds: Record<MemberK
     ['Suite de pruebas end-to-end para flujo de sprint planning', 'Automatizar con Playwright la creación de tareas y reasignación por voz.', 'backlog', s14, 5, 'baja', 'lucas', ['QA', 'Automation', 'Playwright'], -3],
     ['Levantamiento de endpoints para módulo de webhooks', 'Definir contratos de API y tipado OpenAPI para la sincronización de eventos externos.', 'backlog', s15, 5, 'media', 'sofia', ['API', 'OpenAPI', 'Backend'], -2],
   ];
+  const areas = ['Base de datos', 'DevOps', 'Frontend', 'Backend', 'Diseño UI/UX', 'QA', 'Backend'];
+  const doneByStatus: Record<string, number> = { done: 3, review: 2, in_progress: 1, backlog: 0 };
   tasks.forEach(([title, description, status, sprintId, points, priority, who, tags, created], i) => {
+    const dod = ['Criterios de aceptación verificados', 'Código revisado en un pull request', 'Desplegado en el entorno de pruebas'].map(
+      (text, j) => ({ text, done: j < doneByStatus[status] })
+    );
     run(
-      `INSERT INTO tasks (id, project_id, sprint_id, title, description, status, story_points, priority, assignee_id, tags, created_at, position)
-       VALUES (:id, :projectId, :sprintId, :title, :description, :status, :points, :priority, :assignee, :tags, :created, :position)`,
+      `INSERT INTO tasks (id, project_id, sprint_id, title, description, status, story_points, priority, assignee_id, tags, created_at, position,
+                          area, definition_of_done)
+       VALUES (:id, :projectId, :sprintId, :title, :description, :status, :points, :priority, :assignee, :tags, :created, :position,
+               :area, :dod)`,
       {
+        area: areas[i],
+        dod: JSON.stringify(dod),
         id: newId(),
         projectId,
         sprintId,
@@ -169,6 +192,16 @@ export function seedDemoProjectData(projectId: string, memberIds: Record<MemberK
   review.setHours(15, 30, 0, 0);
   const requirements = nextWeekday(at(0, 11), 2);
   const meetings: [string, string, Date, number, string[], string[], string][] = [
+    [
+      'Levantamiento inicial: conciliación de pagos',
+      'requirements',
+      at(-3, 10),
+      60,
+      [memberIds.sofia, memberIds.mateo],
+      ['finanzas@cliente-pagos.example'],
+      'Primer levantamiento con el área de finanzas del cliente.',
+    ],
+    ['Daily Standup de Equipo (15m)', 'daily', at(-1, 9, 15), 15, all4, [], ''],
     ['Daily Standup de Equipo (15m)', 'daily', at(0, 9, 15), 15, all4, [], ''],
     ['Sprint Planning: Sprint 15', 'sprint_planning', planning, 60, all4.slice(0, 3), [], 'Revisar el backlog priorizado y comprometer el alcance del Sprint 15.'],
     ['Revisión Técnica de Arquitectura Cloud', 'demo', review, 45, all4.slice(0, 2), [], ''],
@@ -182,12 +215,24 @@ export function seedDemoProjectData(projectId: string, memberIds: Record<MemberK
       'Entender cómo concilia hoy el equipo de finanzas los pagos con el banco y qué reportes necesita.',
     ],
   ];
+  let firstRequirementsId = '';
+  let dailyWithNotes = false;
   for (const [title, type, start, duration, attendeeIds, guests, agenda] of meetings) {
+    const id = newId();
+    const notes =
+      firstRequirementsId === '' && type === 'requirements'
+        ? DEMO_REQUIREMENTS_NOTES
+        : type === 'daily' && !dailyWithNotes
+          ? DEMO_DAILY_NOTES // solo la de ayer: su acta queda pendiente
+          : '';
+    if (notes && type === 'requirements') firstRequirementsId = id;
+    if (notes && type === 'daily') dailyWithNotes = true;
     run(
-      `INSERT INTO meetings (id, project_id, title, type, start_iso, duration_minutes, attendee_ids, guest_emails, agenda)
-       VALUES (:id, :projectId, :title, :type, :start, :duration, :attendeeIds, :guests, :agenda)`,
+      `INSERT INTO meetings (id, project_id, title, type, start_iso, duration_minutes, attendee_ids, guest_emails, agenda, notes)
+       VALUES (:id, :projectId, :title, :type, :start, :duration, :attendeeIds, :guests, :agenda, :notes)`,
       {
-        id: newId(),
+        id,
+        notes,
         projectId,
         title,
         type,
@@ -199,6 +244,81 @@ export function seedDemoProjectData(projectId: string, memberIds: Record<MemberK
       }
     );
   }
+
+  // Historias aprobadas en el backlog, aún sin sprint ni responsable: listas para "Planificar sprints".
+  const stories: [string, string, string, number, string, string[], string[]][] = [
+    [
+      'Tabla de conciliación de pagos con el banco',
+      'Como analista de finanzas, quiero que cada pago quede enlazado con su movimiento bancario para saber qué falta por conciliar.',
+      'Base de datos',
+      5,
+      'alta',
+      ['PostgreSQL', 'Conciliación'],
+      ['Dado un pago aprobado, cuando llega su movimiento bancario, entonces ambos quedan enlazados.', 'Los pagos sin movimiento en 48 h se marcan como pendientes.'],
+    ],
+    [
+      'Importar el extracto bancario en CSV',
+      'Como analista de finanzas, quiero subir el extracto del banco en CSV para no digitar los movimientos a mano.',
+      'Backend',
+      3,
+      'alta',
+      ['Node.js', 'CSV'],
+      ['Acepta el formato CSV del banco y rechaza filas inválidas con un mensaje claro.', 'No duplica movimientos ya importados.'],
+    ],
+    [
+      'Pantalla de conciliación para finanzas',
+      'Como analista de finanzas, quiero ver los pagos pendientes de conciliar y filtrarlos por fecha para cerrar el día rápido.',
+      'Frontend',
+      5,
+      'media',
+      ['React', 'Tablas'],
+      ['Lista los pagos con su estado de conciliación.', 'Permite filtrar por rango de fechas y exportar a CSV.'],
+    ],
+    [
+      'Pruebas de regresión del flujo de conciliación',
+      'Como QA, quiero pruebas automáticas del flujo de conciliación para detectar errores antes de cada despliegue.',
+      'QA',
+      3,
+      'media',
+      ['Playwright'],
+      ['Cubre importación, enlace automático y conciliación manual.', 'Se ejecutan en el pipeline de CI.'],
+    ],
+    [
+      'Prototipo del reporte mensual de conciliación',
+      'Como gerente financiero, quiero un reporte mensual con lo conciliado y lo pendiente para presentarlo al comité.',
+      'Diseño UI/UX',
+      2,
+      'baja',
+      ['Figma'],
+      ['El prototipo muestra totales conciliados y pendientes por banco.', 'El cliente lo valida antes de construirlo.'],
+    ],
+  ];
+  stories.forEach(([title, description, area, points, priority, tags, criteria], i) => {
+    run(
+      `INSERT INTO tasks (id, project_id, sprint_id, title, description, status, story_points, priority, assignee_id, tags, created_at, position,
+                          acceptance_criteria, definition_of_done, area, source_meeting_id)
+       VALUES (:id, :projectId, :sprintId, :title, :description, 'backlog', :points, :priority, '', :tags, :created, :position,
+               :criteria, :dod, :area, :meeting)`,
+      {
+        id: newId(),
+        projectId,
+        sprintId: backlog,
+        title,
+        description,
+        points,
+        priority,
+        tags: JSON.stringify(tags),
+        created: dateOnly(-3),
+        position: -i,
+        criteria: JSON.stringify(criteria),
+        dod: JSON.stringify(
+          ['Criterios de aceptación verificados', 'Código revisado en un pull request', 'Validado con finanzas'].map((text) => ({ text, done: false }))
+        ),
+        area,
+        meeting: firstRequirementsId,
+      }
+    );
+  });
 
   const logs: [string, string, Date][] = [
     ['Asignar "Configurar pipeline CI/CD" a Mateo', 'Reasignación a Mateo Castro ejecutada con éxito', at(0, 9, 34)],
@@ -212,6 +332,8 @@ export function seedDemoProjectData(projectId: string, memberIds: Record<MemberK
       { id: newId(), projectId, raw, action, ts: ts.toISOString() }
     );
   }
+
+  seedDemoCommunications(projectId, firstRequirementsId);
 }
 
 /** Crea un usuario demo con su propio equipo y proyecto de ejemplo. Devuelve el id del usuario. */

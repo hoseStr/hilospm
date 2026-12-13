@@ -3,7 +3,11 @@
  * La cookie de sesión es HttpOnly: el navegador la envía sola en cada petición.
  */
 import type {
+  Communication,
   InvitationDelivery,
+  Minutes,
+  ProgressReport,
+  ProjectSettings,
   MeetingInput,
   MemberAvailability,
   Project,
@@ -17,6 +21,7 @@ import type {
   VoiceCommandLog,
   Workspace,
 } from '../types';
+import type { PlanPayload } from '../components/PlanningModal';
 
 export class BackendError extends Error {
   constructor(message: string, public status: number) {
@@ -116,6 +121,24 @@ export const backend = {
   createMeeting: (projectId: string, meeting: MeetingInput) => post<{ meeting: ScheduledMeeting }>(`${p(projectId)}/meetings`, meeting),
   deleteMeeting: (projectId: string, meetingId: string) =>
     del<{ ok: true; warning?: string }>(`${p(projectId)}/meetings/${encodeURIComponent(meetingId)}`),
+  updateMeetingNotes: (projectId: string, meetingId: string, notes: string) =>
+    patch<{ meeting: ScheduledMeeting }>(`${p(projectId)}/meetings/${encodeURIComponent(meetingId)}`, { notes }),
+  applyPlan: (projectId: string, plan: PlanPayload) =>
+    post<{ sprints: Sprint[]; tasks: Task[]; communication?: Communication }>(`${p(projectId)}/plan`, plan),
+
+  generateMinutes: (projectId: string, meetingId: string) =>
+    post<{ meeting: ScheduledMeeting }>(`${p(projectId)}/meetings/${encodeURIComponent(meetingId)}/minutes`),
+  saveMinutes: (projectId: string, meetingId: string, minutes: Omit<Minutes, 'source' | 'generatedAt'>) =>
+    request<{ meeting: ScheduledMeeting }>('PUT', `${p(projectId)}/meetings/${encodeURIComponent(meetingId)}/minutes`, minutes),
+  sendMinutes: (projectId: string, meetingId: string) =>
+    post<{ meeting: ScheduledMeeting; communication: Communication }>(`${p(projectId)}/meetings/${encodeURIComponent(meetingId)}/minutes/send`),
+  progressReport: (projectId: string, sprintId?: string) =>
+    get<{ report: ProgressReport }>(`${p(projectId)}/reports/progress${sprintId ? `?sprintId=${encodeURIComponent(sprintId)}` : ''}`),
+  sendProgressReport: (projectId: string, sprintId: string, includeClients: boolean) =>
+    post<{ communication: Communication }>(`${p(projectId)}/reports/progress/send`, { sprintId, includeClients }),
+  updateSettings: (projectId: string, settings: Partial<ProjectSettings>) =>
+    patch<{ project: Project }>(`${p(projectId)}/settings`, settings),
+  communicationHtml: (projectId: string, id: string) => get<{ html: string }>(`${p(projectId)}/communications/${encodeURIComponent(id)}`),
   availability: (projectId: string, from: string, to: string) =>
     get<{ from: string; to: string; members: MemberAvailability[] }>(
       `${p(projectId)}/availability?${new URLSearchParams({ from, to })}`

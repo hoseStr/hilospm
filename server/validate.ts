@@ -12,6 +12,8 @@ export class HttpError extends Error {
 export const TASK_STATUSES = ['backlog', 'in_progress', 'review', 'done'] as const;
 export const PRIORITIES = ['baja', 'media', 'alta', 'urgente'] as const;
 export const POINTS = [1, 2, 3, 5, 8, 13] as const;
+/** Áreas técnicas de una historia: determinan qué rol la recibe al planificar. */
+export const AREAS = ['Frontend', 'Backend', 'Base de datos', 'QA', 'Diseño UI/UX', 'DevOps', 'Gestión'] as const;
 export const MEETING_TYPES = ['requirements', 'daily', 'sprint_planning', 'retrospective', 'demo'] as const;
 export const ACTIVE_STATUSES = ['Disponible', 'En reunión', 'Fuera de horario'] as const;
 export const SKILL_LEVELS = ['Básico', 'Intermedio', 'Avanzado', 'Experto'] as const;

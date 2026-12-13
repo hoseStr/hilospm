@@ -1,6 +1,15 @@
 export type TaskStatus = 'backlog' | 'in_progress' | 'review' | 'done';
 export type TaskPriority = 'baja' | 'media' | 'alta' | 'urgente';
 
+/** Área técnica de una historia: decide qué rol la recibe al planificar. */
+export type Area = 'Frontend' | 'Backend' | 'Base de datos' | 'QA' | 'Diseño UI/UX' | 'DevOps' | 'Gestión';
+
+/** Punto de la Definición de Listo de una historia. */
+export interface DoneItem {
+  text: string;
+  done: boolean;
+}
+
 export interface Task {
   id: string;
   title: string;
@@ -12,6 +21,13 @@ export interface Task {
   assigneeId: string;
   tags: string[];
   createdAt: string;
+  /** Criterios de aceptación de la historia de usuario. */
+  acceptanceCriteria?: string[];
+  /** Definición de Listo: condiciones para darla por terminada. */
+  definitionOfDone?: DoneItem[];
+  area?: Area | '';
+  /** Reunión de la que salió (levantamiento de requerimientos). */
+  sourceMeetingId?: string;
 }
 
 export interface TechnologySkill {
@@ -67,6 +83,11 @@ export interface ScheduledMeeting {
   /** Invitados externos (por ejemplo, el cliente). */
   guestEmails: string[];
   agenda: string;
+  /** Notas o transcripción de la reunión: la fuente del backlog con IA. */
+  notes: string;
+  minutes: Minutes | null;
+  /** Cuándo se envió el acta (vacío si no se ha enviado). */
+  minutesSentAt: string;
   organizerId: string;
   organizerName: string;
   /** true si se creó en Google Calendar (con Meet e invitaciones enviadas por Google). */
@@ -116,11 +137,11 @@ export interface ExtractedRequirement {
   title: string;
   userStory: string;
   acceptanceCriteria: string[];
+  definitionOfDone: string[];
   suggestedPoints: number;
-  suggestedRole: string;
-  suggestedTech: string[];
   priority?: TaskPriority;
-  suggestedAssigneeId?: string;
+  area: Area | '';
+  tags: string[];
 }
 
 export interface ExtractionResult {
@@ -156,7 +177,7 @@ export interface VoiceAction {
   source?: 'ia' | 'local';
 }
 
-export type View = 'landing' | 'kanban' | 'meetings' | 'voice' | 'team' | 'init' | 'auth' | 'onboarding';
+export type View = 'landing' | 'kanban' | 'meetings' | 'voice' | 'team' | 'init' | 'reports' | 'auth' | 'onboarding';
 
 /* ------------------------- Cuenta y espacio de trabajo ------------------------- */
 
@@ -185,6 +206,64 @@ export interface Project {
   githubRepo: string;
   isDemo: boolean;
   createdAt: string;
+  /** Envíos automáticos (solo los cambia el líder). Opcional en el resumen de /api/me. */
+  settings?: ProjectSettings;
+}
+
+export interface ProjectSettings {
+  /** Redactar y enviar el acta al guardar las notas de una reunión ya terminada. */
+  autoMinutes: boolean;
+  /** Reporte de progreso cada viernes por la tarde. */
+  weeklyReport: boolean;
+  /** Clientes u otras personas que reciben los reportes. */
+  reportEmails: string[];
+  /** Límite de tareas por columna del tablero (trabajo en curso). Sin clave = sin límite. */
+  wipLimits: Partial<Record<TaskStatus, number>>;
+}
+
+export interface ActionItem {
+  task: string;
+  owner: string;
+  due: string;
+}
+
+/** Acta de una reunión. */
+export interface Minutes {
+  summary: string;
+  decisions: string[];
+  actionItems: ActionItem[];
+  nextSteps: string[];
+  source: 'ia' | 'local';
+  generatedAt: string;
+}
+
+export type CommunicationKind = 'acta' | 'planificacion' | 'progreso';
+
+/** Registro de un correo de actas o reportes (trazabilidad). */
+export interface Communication {
+  id: string;
+  kind: CommunicationKind;
+  subject: string;
+  recipients: string[];
+  status: 'enviado' | 'simulado' | 'sin_smtp' | 'error';
+  detail: string;
+  automatic: boolean;
+  createdByName: string;
+  createdAt: string;
+}
+
+export interface ProgressReport {
+  subject: string;
+  html: string;
+  data: {
+    sprint: { id: string; name: string; goal: string; startDate: string; endDate: string; status: string };
+    totalPoints: number;
+    donePoints: number;
+    percent: number;
+    elapsedPercent: number | null;
+    workdaysLeft: number | null;
+    risks: string[];
+  };
 }
 
 /** Invitación pendiente de un equipo, vista por su líder. */
@@ -238,4 +317,5 @@ export interface ProjectState {
   meetings: ScheduledMeeting[];
   voiceLogs: VoiceCommandLog[];
   invitations: Invitation[];
+  communications: Communication[];
 }

@@ -13,8 +13,12 @@ import {
   Unplug,
   Users,
   Video,
+  NotebookPen,
+  Sparkles,
+  FileText,
 } from 'lucide-react';
-import type { MeetingInput, MeetingType, MemberAvailability, ScheduledMeeting, TeamMember, User } from '../types';
+import type { MeetingInput, MeetingType, MemberAvailability, Minutes, ScheduledMeeting, TeamMember, User } from '../types';
+import { MinutesPanel } from './MinutesPanel';
 import { downloadIcs, formatMeetingRange, googleCalendarUrl, nextWorkday, toDateInput, toTimeInput, userTimeZone } from '../lib/dates';
 import {
   DEFAULT_DURATION,
@@ -39,6 +43,12 @@ interface MeetingsViewProps {
   loadAvailability: (from: string, to: string) => Promise<MemberAvailability[]>;
   onCreate: (input: MeetingInput) => Promise<boolean>;
   onDelete: (meeting: ScheduledMeeting) => void;
+  onSaveNotes: (meetingId: string, notes: string) => Promise<boolean>;
+  /** Abre Inicializar con esta reunión como fuente del backlog. */
+  onGenerateBacklog: (meetingId: string) => void;
+  onGenerateMinutes: (meetingId: string) => Promise<boolean>;
+  onSaveMinutes: (meetingId: string, minutes: Omit<Minutes, 'source' | 'generatedAt'>) => Promise<boolean>;
+  onSendMinutes: (meetingId: string) => Promise<boolean>;
   onConnectCalendar: () => void;
   onDisconnectCalendar: () => Promise<void>;
 }
@@ -46,7 +56,7 @@ interface MeetingsViewProps {
 const DURATIONS = [15, 30, 45, 60, 90, 120];
 const HOURS = Array.from({ length: WORKDAY.endHour - WORKDAY.startHour + 1 }, (_, i) => WORKDAY.startHour + i);
 const inputClass =
-  'w-full px-3 py-2 bg-slate-900 border border-purple-900/40 rounded-xl text-white text-xs placeholder-slate-500 focus:outline-none focus:border-purple-500 [color-scheme:dark]';
+  'w-full px-3 py-2 bg-surface-2 border border-line rounded-xl text-ink text-xs placeholder:text-ink-4 focus:outline-none focus:border-brand';
 
 const firstName = (name: string) => name.split(' ')[0];
 
@@ -66,21 +76,21 @@ const CalendarConnection: React.FC<{
   const connectedCount = members.filter((m) => m.calendarConnected).length;
 
   return (
-    <div className="bg-[#121422]/90 border border-purple-900/40 rounded-2xl p-5 shadow-xl">
+    <div className="bg-surface border border-line rounded-xl p-5 shadow-card">
       <div className="flex flex-wrap items-start gap-4 justify-between">
         <div className="flex items-start gap-3 min-w-0">
           <div
             className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-              user.calendarConnected ? 'bg-emerald-950/60 text-emerald-300' : 'bg-slate-900 text-slate-400'
+              user.calendarConnected ? 'bg-success-soft text-success' : 'bg-surface-2 text-ink-3'
             }`}
           >
             {user.calendarConnected ? <CalendarCheck className="w-5 h-5" /> : <Calendar className="w-5 h-5" />}
           </div>
           <div className="min-w-0">
-            <h2 className="text-sm font-bold text-white">
+            <h2 className="text-sm font-bold text-ink">
               {user.calendarConnected ? 'Tu Google Calendar está conectado' : 'Conecta tu Google Calendar'}
             </h2>
-            <p className="text-xs text-slate-400 mt-0.5 max-w-xl leading-relaxed">
+            <p className="text-xs text-ink-3 mt-0.5 max-w-xl leading-relaxed">
               {user.calendarConnected
                 ? 'Las reuniones que agendes se crean en tu calendario con enlace de Meet y Google envía las invitaciones. Tu equipo ve tus horas ocupadas, nunca el detalle de tus eventos.'
                 : user.isDemo
@@ -99,7 +109,7 @@ const CalendarConnection: React.FC<{
               setBusy(false);
             }}
             disabled={busy}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs text-slate-400 hover:text-rose-300 hover:bg-rose-950/40 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs text-ink-3 hover:text-danger hover:bg-danger-soft disabled:opacity-50"
           >
             {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Unplug className="w-3.5 h-3.5" />} Desconectar
           </button>
@@ -107,20 +117,20 @@ const CalendarConnection: React.FC<{
           calendarAvailable && (
             <button
               onClick={onConnect}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white text-slate-900 text-xs font-semibold hover:bg-slate-100"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white text-slate-900 border border-[#dadce0] text-xs font-semibold hover:bg-slate-100"
             >
               <CalendarPlus className="w-4 h-4" /> Conectar Google Calendar
             </button>
           )
         )}
       </div>
-      <div className="mt-4 pt-3 border-t border-purple-900/30 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
-        <Users className="w-3.5 h-3.5 text-purple-400" />
+      <div className="mt-4 pt-3 border-t border-line flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-ink-3">
+        <Users className="w-3.5 h-3.5 text-brand-ink" />
         <span>
           {connectedCount} de {members.length} personas del equipo con el calendario conectado
         </span>
         {pending.length > 0 && (
-          <span className="text-slate-500">
+          <span className="text-ink-4">
             · Falta: {pending.map((m) => firstName(m.name)).join(', ')}
           </span>
         )}
@@ -139,8 +149,18 @@ const MeetingCard: React.FC<{
   canDelete: boolean;
   past: boolean;
   onDelete: () => void;
-}> = ({ meeting, members, canDelete, past, onDelete }) => {
+  onSaveNotes: (notes: string) => Promise<boolean>;
+  onGenerateBacklog: () => void;
+  canSendMinutes: boolean;
+  onGenerateMinutes: () => Promise<boolean>;
+  onSaveMinutes: (minutes: Omit<Minutes, 'source' | 'generatedAt'>) => Promise<boolean>;
+  onSendMinutes: () => Promise<boolean>;
+}> = ({ meeting, members, canDelete, past, onDelete, onSaveNotes, onGenerateBacklog, canSendMinutes, onGenerateMinutes, onSaveMinutes, onSendMinutes }) => {
   const [confirming, setConfirming] = useState(false);
+  const [showMinutes, setShowMinutes] = useState(false);
+  const [editingNotes, setEditingNotes] = useState(false);
+  const [notes, setNotes] = useState(meeting.notes);
+  const [savingNotes, setSavingNotes] = useState(false);
   const attendees = meeting.attendeeIds.map((id) => members.find((m) => m.id === id)).filter((m): m is TeamMember => Boolean(m));
   const allEmails = [...attendees.map((a) => a.email), ...meeting.guestEmails];
   const details = [
@@ -154,8 +174,8 @@ const MeetingCard: React.FC<{
 
   return (
     <article
-      className={`bg-slate-950/70 border border-purple-900/30 rounded-xl p-4 hover:border-purple-600/40 transition-colors ${
-        past ? 'opacity-50' : ''
+      className={`bg-surface-2 border border-line rounded-xl p-4 hover:border-brand transition-colors ${
+        past ? 'opacity-60 hover:opacity-100 focus-within:opacity-100' : ''
       }`}
     >
       <div className="flex items-start justify-between gap-3">
@@ -163,32 +183,32 @@ const MeetingCard: React.FC<{
           <div className="flex items-center gap-2 mb-0.5">
             <span
               className={`text-[10px] uppercase tracking-wider font-semibold ${
-                meeting.type === 'requirements' ? 'text-sky-300' : 'text-purple-400'
+                meeting.type === 'requirements' ? 'text-info' : 'text-brand-ink'
               }`}
             >
               {MEETING_LABEL[meeting.type]}
             </span>
             {meeting.onCalendar && (
-              <span className="inline-flex items-center gap-1 text-[10px] text-emerald-300" title="Creada en Google Calendar">
+              <span className="inline-flex items-center gap-1 text-[10px] text-success" title="Creada en Google Calendar">
                 <CalendarCheck className="w-3 h-3" /> En Calendar
               </span>
             )}
           </div>
-          <h3 className="text-sm font-semibold text-white">{meeting.title}</h3>
-          <p className="flex items-center gap-1.5 text-[11px] text-slate-400 mt-1 font-mono tabular-nums">
-            <Clock className="w-3.5 h-3.5 text-purple-400" />
+          <h3 className="text-sm font-semibold text-ink">{meeting.title}</h3>
+          <p className="flex items-center gap-1.5 text-[11px] text-ink-3 mt-1 tabular-nums">
+            <Clock className="w-3.5 h-3.5 text-brand-ink" />
             {formatMeetingRange(meeting.startISO, meeting.durationMinutes)}
           </p>
         </div>
         {canDelete &&
           (confirming ? (
             <div className="flex items-center gap-1 shrink-0">
-              <button onClick={() => setConfirming(false)} className="px-2 py-1 text-[11px] text-slate-400 hover:text-white">
+              <button onClick={() => setConfirming(false)} className="px-2 py-1 text-[11px] text-ink-3 hover:text-ink">
                 No
               </button>
               <button
                 onClick={onDelete}
-                className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-rose-200 bg-rose-950/70 border border-rose-800/50 hover:bg-rose-900/70"
+                className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-danger bg-danger-soft border border-danger-line hover:bg-danger-soft"
               >
                 Sí, cancelar
               </button>
@@ -198,39 +218,114 @@ const MeetingCard: React.FC<{
               onClick={() => (meeting.onCalendar ? setConfirming(true) : onDelete())}
               title="Cancelar reunión"
               aria-label={`Cancelar ${meeting.title}`}
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-500 hover:text-rose-400 hover:bg-rose-950/50 shrink-0"
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-ink-4 hover:text-danger hover:bg-danger-soft shrink-0"
             >
               <Trash2 className="w-3.5 h-3.5" />
             </button>
           ))}
       </div>
       {confirming && (
-        <p className="text-[11px] text-amber-300 mt-2">Se cancelará en Google Calendar y se avisará a los invitados.</p>
+        <p className="text-[11px] text-warning mt-2">Se cancelará en Google Calendar y se avisará a los invitados.</p>
       )}
 
-      {meeting.agenda && <p className="text-xs text-slate-300 mt-2 leading-relaxed line-clamp-3">{meeting.agenda}</p>}
+      {meeting.agenda && <p className="text-xs text-ink-2 mt-2 leading-relaxed line-clamp-3">{meeting.agenda}</p>}
 
       <div className="flex flex-wrap items-center gap-1.5 mt-3">
         {attendees.map((a) => (
-          <span key={a.id} className="text-[11px] px-2 py-0.5 rounded-md bg-slate-900 border border-slate-700/50 text-slate-300">
+          <span key={a.id} className="text-[11px] px-2 py-0.5 rounded-md bg-surface-2 border border-line text-ink-2">
             {firstName(a.name)}
           </span>
         ))}
         {meeting.guestEmails.map((e) => (
-          <span key={e} className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-md bg-sky-950/50 border border-sky-800/40 text-sky-200">
+          <span key={e} className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-md bg-info-soft border border-info-line text-info">
             <Mail className="w-3 h-3" /> {e}
           </span>
         ))}
       </div>
 
-      <div className="flex flex-wrap items-center gap-1.5 mt-3 pt-3 border-t border-purple-900/20">
-        <span className="text-[11px] text-slate-500 mr-auto">{meeting.organizerName ? `Organiza ${meeting.organizerName}` : ''}</span>
+      {editingNotes ? (
+        <div className="mt-3 space-y-2">
+          <textarea
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            rows={6}
+            maxLength={50000}
+            aria-label={`Notas de ${meeting.title}`}
+            placeholder="Pega la transcripción de Meet (Documentos de Google → Transcripción) o escribe las notas de la reunión."
+            className="w-full px-3 py-2 bg-surface-2 border border-line rounded-xl text-xs text-ink placeholder:text-ink-4 focus:outline-none focus:border-brand"
+          />
+          <div className="flex justify-end gap-2">
+            <button
+              onClick={() => {
+                setNotes(meeting.notes);
+                setEditingNotes(false);
+              }}
+              className="px-3 py-1.5 text-[11px] text-ink-3 hover:text-ink"
+            >
+              Cancelar
+            </button>
+            <button
+              disabled={savingNotes}
+              onClick={async () => {
+                setSavingNotes(true);
+                const ok = await onSaveNotes(notes);
+                setSavingNotes(false);
+                if (ok) setEditingNotes(false);
+              }}
+              className="px-3 py-1.5 rounded-lg text-[11px] font-semibold text-on-brand bg-brand hover:bg-brand-hover disabled:opacity-50"
+            >
+              Guardar notas
+            </button>
+          </div>
+        </div>
+      ) : (
+        meeting.notes && (
+          <p className="mt-3 text-[11px] text-ink-3 line-clamp-2 border-l-2 border-brand-line pl-2">
+            <span className="text-ink-4">Notas: </span>
+            {meeting.notes}
+          </p>
+        )
+      )}
+
+      <div className="flex flex-wrap items-center gap-1.5 mt-3 pt-3 border-t border-line">
+        <span className="text-[11px] text-ink-4 mr-auto">{meeting.organizerName ? `Organiza ${meeting.organizerName}` : ''}</span>
+        {!editingNotes && (
+          <button
+            onClick={() => {
+              setNotes(meeting.notes);
+              setEditingNotes(true);
+            }}
+            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-ink-2 bg-surface-2 border border-line rounded-lg hover:bg-surface-3"
+          >
+            <NotebookPen className="w-3 h-3" /> {meeting.notes ? 'Editar notas' : 'Añadir notas'}
+          </button>
+        )}
+        {meeting.notes && (
+          <button
+            onClick={() => setShowMinutes((v) => !v)}
+            aria-expanded={showMinutes}
+            className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-lg border ${
+              showMinutes ? 'text-ink bg-brand-soft border-brand' : 'text-brand-ink bg-brand-soft border-brand-line hover:bg-brand-soft'
+            }`}
+          >
+            <FileText className="w-3 h-3" /> {meeting.minutes ? (meeting.minutesSentAt ? 'Acta enviada' : 'Ver acta') : 'Acta'}
+          </button>
+        )}
+        {meeting.notes && (
+          <button
+            onClick={onGenerateBacklog}
+            title="Convertir las notas en historias de usuario con IA"
+            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-success bg-success-soft border border-success-line rounded-lg hover:bg-success-soft"
+          >
+            <Sparkles className="w-3 h-3" /> Generar backlog
+          </button>
+        )}
         {meeting.meetLink && (
           <a
             href={meeting.meetLink}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-purple-600 rounded-lg hover:bg-purple-500"
+            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-on-brand bg-brand rounded-lg hover:bg-brand-hover"
           >
             <Video className="w-3 h-3" /> Entrar a Meet
           </a>
@@ -240,7 +335,7 @@ const MeetingCard: React.FC<{
             href={meeting.calendarUrl}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-slate-300 bg-slate-900 border border-slate-700/60 rounded-lg hover:bg-slate-800"
+            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-ink-2 bg-surface-2 border border-line rounded-lg hover:bg-surface-3"
           >
             <ExternalLink className="w-3 h-3" /> Ver en Calendar
           </a>
@@ -258,7 +353,7 @@ const MeetingCard: React.FC<{
                 target="_blank"
                 rel="noreferrer"
                 title="Abre Google Calendar con el evento precargado"
-                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-purple-300 bg-purple-950/60 border border-purple-700/40 rounded-lg hover:bg-purple-900/80"
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-brand-ink bg-brand-soft border border-brand-line rounded-lg hover:bg-brand-soft"
               >
                 <CalendarPlus className="w-3 h-3" /> Añadir a Calendar
               </a>
@@ -276,7 +371,7 @@ const MeetingCard: React.FC<{
                     ],
                   })
                 }
-                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-slate-300 bg-slate-900 border border-slate-700/60 rounded-lg hover:bg-slate-800"
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-ink-2 bg-surface-2 border border-line rounded-lg hover:bg-surface-3"
               >
                 <Download className="w-3 h-3" /> .ics
               </button>
@@ -284,6 +379,19 @@ const MeetingCard: React.FC<{
           )
         )}
       </div>
+
+      {showMinutes && meeting.notes && (
+        <MinutesPanel
+          title={meeting.title}
+          minutes={meeting.minutes}
+          sentAt={meeting.minutesSentAt}
+          recipients={new Set([...allEmails, ...members.filter((m) => m.id === meeting.organizerId).map((m) => m.email)]).size}
+          canSend={canSendMinutes}
+          onGenerate={onGenerateMinutes}
+          onSave={onSaveMinutes}
+          onSend={onSendMinutes}
+        />
+      )}
     </article>
   );
 };
@@ -312,18 +420,18 @@ const DayTimeline: React.FC<{
         const clash = selected && busy.some((b) => overlaps(b, selected));
         return (
           <div key={m.id} className="flex items-center gap-2">
-            <span className={`w-20 shrink-0 truncate text-[11px] ${clash ? 'text-rose-300 font-semibold' : 'text-slate-300'}`} title={m.name}>
+            <span className={`w-20 shrink-0 truncate text-[11px] ${clash ? 'text-danger font-semibold' : 'text-ink-2'}`} title={m.name}>
               {firstName(m.name)}
             </span>
             {a?.connected && !a.error ? (
-              <div className="relative flex-1 h-4 rounded bg-emerald-950/40 border border-emerald-900/40 overflow-hidden">
+              <div className="relative flex-1 h-4 rounded bg-success-soft border border-success-line overflow-hidden">
                 {busy.map((b, i) => (
-                  <div key={i} className="absolute inset-y-0 bg-rose-500/60" style={block(b)} title="Ocupado" />
+                  <div key={i} className="absolute inset-y-0 bg-danger-solid" style={block(b)} title="Ocupado" />
                 ))}
-                {selected && <div className="absolute inset-y-0 border-2 border-white/80 rounded-sm" style={block(selected)} />}
+                {selected && <div className="absolute inset-y-0 border-2 border-surface rounded-sm" style={block(selected)} />}
               </div>
             ) : (
-              <span className="flex-1 text-[11px] text-slate-500 italic">
+              <span className="flex-1 text-[11px] text-ink-4 italic">
                 {a?.error ?? (availability ? 'sin calendario conectado' : '...')}
               </span>
             )}
@@ -332,7 +440,7 @@ const DayTimeline: React.FC<{
       })}
       <div className="flex items-center gap-2">
         <span className="w-20 shrink-0" />
-        <div className="relative flex-1 h-3 text-[9px] text-slate-500 font-mono">
+        <div className="relative flex-1 h-3 text-[9px] text-ink-4 tabular-nums">
           {HOURS.filter((h) => h % 2 === 0).map((h) => (
             <span key={h} className="absolute -translate-x-1/2" style={{ left: `${((h - WORKDAY.startHour) / (WORKDAY.endHour - WORKDAY.startHour)) * 100}%` }}>
               {h}
@@ -358,6 +466,11 @@ export const MeetingsView: React.FC<MeetingsViewProps> = ({
   loadAvailability,
   onCreate,
   onDelete,
+  onSaveNotes,
+  onGenerateBacklog,
+  onGenerateMinutes,
+  onSaveMinutes,
+  onSendMinutes,
   onConnectCalendar,
   onDisconnectCalendar,
 }) => {
@@ -480,9 +593,9 @@ export const MeetingsView: React.FC<MeetingsViewProps> = ({
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-24 md:pb-12">
       <div className="mb-6">
-        <span className="text-xs font-semibold text-purple-400 uppercase tracking-wider">Google Calendar y Meet</span>
-        <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">Reuniones · {projectName}</h1>
-        <p className="text-xs sm:text-sm text-slate-400 mt-1 max-w-2xl">
+        <span className="text-xs font-semibold text-brand-ink uppercase tracking-wider">Google Calendar y Meet</span>
+        <h1 className="text-xl sm:text-2xl font-bold text-ink tracking-tight">Reuniones · {projectName}</h1>
+        <p className="text-xs sm:text-sm text-ink-3 mt-1 max-w-2xl">
           Agenda levantamientos de requerimientos con el cliente y las ceremonias del sprint. HiloSPM busca un hueco libre para todos y
           crea la reunión con enlace de Meet en tu calendario.
         </p>
@@ -500,14 +613,14 @@ export const MeetingsView: React.FC<MeetingsViewProps> = ({
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Lista */}
-        <section className="lg:col-span-7 bg-[#121422]/90 border border-purple-900/40 rounded-2xl p-5 sm:p-6 shadow-xl">
-          <div className="flex items-center justify-between pb-3 mb-4 border-b border-purple-900/30">
-            <h2 className="text-sm font-bold text-white flex items-center gap-2">
-              <Calendar className="w-4 h-4 text-purple-400" /> Próximas reuniones
+        <section className="lg:col-span-7 bg-surface border border-line rounded-xl p-5 sm:p-6 shadow-card">
+          <div className="flex items-center justify-between pb-3 mb-4 border-b border-line">
+            <h2 className="text-sm font-bold text-ink flex items-center gap-2">
+              <Calendar className="w-4 h-4 text-brand-ink" /> Próximas reuniones
             </h2>
-            <span className="text-xs text-purple-400 font-mono tabular-nums">{sorted.length - pastCount}</span>
+            <span className="text-xs text-brand-ink tabular-nums">{sorted.length - pastCount}</span>
           </div>
-          {visible.length === 0 && <p className="text-xs text-slate-500">No hay reuniones próximas. Agenda la primera con el formulario.</p>}
+          {visible.length === 0 && <p className="text-xs text-ink-4">No hay reuniones próximas. Agenda la primera con el formulario.</p>}
           <div className="space-y-3">
             {visible.map((m) => (
               <MeetingCard
@@ -517,25 +630,31 @@ export const MeetingsView: React.FC<MeetingsViewProps> = ({
                 past={isPast(m)}
                 canDelete={!m.organizerId || m.organizerId === user.id || isLeader}
                 onDelete={() => onDelete(m)}
+                onSaveNotes={(notes) => onSaveNotes(m.id, notes)}
+                onGenerateBacklog={() => onGenerateBacklog(m.id)}
+                canSendMinutes={!m.organizerId || m.organizerId === user.id || isLeader}
+                onGenerateMinutes={() => onGenerateMinutes(m.id)}
+                onSaveMinutes={(minutes) => onSaveMinutes(m.id, minutes)}
+                onSendMinutes={() => onSendMinutes(m.id)}
               />
             ))}
           </div>
           {pastCount > 0 && (
-            <button onClick={() => setShowPast((v) => !v)} className="mt-4 text-[11px] text-slate-400 hover:text-white">
+            <button onClick={() => setShowPast((v) => !v)} className="mt-4 text-[11px] text-ink-3 hover:text-ink">
               {showPast ? 'Ocultar reuniones pasadas' : `Mostrar ${pastCount} reuniones pasadas`}
             </button>
           )}
         </section>
 
         {/* Agendar */}
-        <section className="lg:col-span-5 bg-[#121422]/90 border border-purple-900/40 rounded-2xl p-5 sm:p-6 shadow-xl">
-          <h2 className="text-sm font-bold text-white flex items-center gap-2 pb-3 mb-4 border-b border-purple-900/30">
-            <CalendarPlus className="w-4 h-4 text-purple-400" /> Agendar reunión
+        <section className="lg:col-span-5 bg-surface border border-line rounded-xl p-5 sm:p-6 shadow-card">
+          <h2 className="text-sm font-bold text-ink flex items-center gap-2 pb-3 mb-4 border-b border-line">
+            <CalendarPlus className="w-4 h-4 text-brand-ink" /> Agendar reunión
           </h2>
           <form onSubmit={handleSubmit} className="space-y-4 text-xs">
             <div className="grid grid-cols-2 gap-2">
               <label className="space-y-1">
-                <span className="text-[11px] text-slate-400">Tipo</span>
+                <span className="text-[11px] text-ink-3">Tipo</span>
                 <select value={type} onChange={(e) => handleTypeChange(e.target.value as MeetingType)} className={inputClass}>
                   {MEETING_TYPES.map((t) => (
                     <option key={t} value={t}>
@@ -545,13 +664,13 @@ export const MeetingsView: React.FC<MeetingsViewProps> = ({
                 </select>
               </label>
               <label className="space-y-1">
-                <span className="text-[11px] text-slate-400">Título</span>
+                <span className="text-[11px] text-ink-3">Título</span>
                 <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={MEETING_TITLE[type]} maxLength={150} className={inputClass} />
               </label>
             </div>
 
             <label className="block space-y-1">
-              <span className="text-[11px] text-slate-400">Agenda (opcional)</span>
+              <span className="text-[11px] text-ink-3">Agenda (opcional)</span>
               <textarea
                 value={agenda}
                 onChange={(e) => setAgenda(e.target.value)}
@@ -563,7 +682,7 @@ export const MeetingsView: React.FC<MeetingsViewProps> = ({
             </label>
 
             <fieldset>
-              <legend className="text-[11px] text-slate-400 mb-1.5">Equipo</legend>
+              <legend className="text-[11px] text-ink-3 mb-1.5">Equipo</legend>
               <div className="flex flex-wrap gap-1.5">
                 {members.map((m) => {
                   const on = attendeeIds.includes(m.id);
@@ -575,10 +694,10 @@ export const MeetingsView: React.FC<MeetingsViewProps> = ({
                       onClick={() => setAttendeeIds((ids) => (on ? ids.filter((id) => id !== m.id) : [...ids, m.id]))}
                       title={m.calendarConnected ? 'Calendario conectado' : 'Sin calendario conectado'}
                       className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] ${
-                        on ? 'bg-purple-900/50 border-purple-600/60 text-white' : 'bg-slate-900 border-slate-700/60 text-slate-400'
+                        on ? 'bg-brand-soft border-brand text-ink' : 'bg-surface-2 border-line text-ink-3'
                       }`}
                     >
-                      <span className={`w-1.5 h-1.5 rounded-full ${m.calendarConnected ? 'bg-emerald-400' : 'bg-slate-600'}`} />
+                      <span className={`w-1.5 h-1.5 rounded-full ${m.calendarConnected ? 'bg-success-solid' : 'bg-ink-4'}`} />
                       {firstName(m.name)}
                       {m.id === user.id && ' (tú)'}
                     </button>
@@ -588,7 +707,7 @@ export const MeetingsView: React.FC<MeetingsViewProps> = ({
             </fieldset>
 
             <label className="block space-y-1">
-              <span className="text-[11px] text-slate-400">Invitados externos (cliente, usuarios…)</span>
+              <span className="text-[11px] text-ink-3">Invitados externos (cliente, usuarios…)</span>
               <input
                 value={guests}
                 onChange={(e) => setGuests(e.target.value)}
@@ -599,15 +718,15 @@ export const MeetingsView: React.FC<MeetingsViewProps> = ({
 
             <div className="grid grid-cols-3 gap-2">
               <label className="space-y-1">
-                <span className="text-[11px] text-slate-400">Fecha</span>
+                <span className="text-[11px] text-ink-3">Fecha</span>
                 <input type="date" required value={date} min={toDateInput(new Date())} onChange={(e) => setDate(e.target.value)} className={inputClass} />
               </label>
               <label className="space-y-1">
-                <span className="text-[11px] text-slate-400">Hora</span>
+                <span className="text-[11px] text-ink-3">Hora</span>
                 <input type="time" required value={time} onChange={(e) => setTime(e.target.value)} className={inputClass} />
               </label>
               <label className="space-y-1">
-                <span className="text-[11px] text-slate-400">Duración</span>
+                <span className="text-[11px] text-ink-3">Duración</span>
                 <select value={duration} onChange={(e) => setDuration(Number(e.target.value))} className={inputClass}>
                   {DURATIONS.map((d) => (
                     <option key={d} value={d}>
@@ -619,29 +738,29 @@ export const MeetingsView: React.FC<MeetingsViewProps> = ({
             </div>
 
             {/* Disponibilidad */}
-            <div className="rounded-xl border border-purple-900/30 bg-slate-950/50 p-3 space-y-3">
+            <div className="rounded-xl border border-line bg-surface-2 p-3 space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-semibold text-slate-300">Disponibilidad ({WORKDAY.startHour}:00 – {WORKDAY.endHour}:00)</span>
-                <span className="text-[10px] text-slate-500 font-mono">{userTimeZone()}</span>
+                <span className="text-[11px] font-semibold text-ink-2">Disponibilidad ({WORKDAY.startHour}:00 – {WORKDAY.endHour}:00)</span>
+                <span className="text-[10px] text-ink-4 tabular-nums">{userTimeZone()}</span>
               </div>
               {!anyConnected ? (
-                <p className="text-[11px] text-slate-500">
+                <p className="text-[11px] text-ink-4">
                   Nadie del equipo ha conectado su calendario todavía: no se puede consultar la disponibilidad.
                 </p>
               ) : (
                 <>
                   {loadingAvailability && (
-                    <p className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                    <p className="flex items-center gap-1.5 text-[11px] text-ink-3">
                       <Loader2 className="w-3 h-3 animate-spin" /> Consultando calendarios...
                     </p>
                   )}
-                  {availabilityError && <p className="text-[11px] text-rose-300">{availabilityError}</p>}
+                  {availabilityError && <p className="text-[11px] text-danger">{availabilityError}</p>}
                   {day && people.length > 0 && (
                     <DayTimeline day={day} people={people} availability={availability} selected={selected} />
                   )}
                   {availability && (
                     <div>
-                      <p className="text-[11px] text-slate-400 mb-1.5">
+                      <p className="text-[11px] text-ink-3 mb-1.5">
                         {suggestions.length ? 'Horas libres para todos:' : 'No hay un hueco libre para todos ese día.'}
                       </p>
                       <div className="flex flex-wrap gap-1.5">
@@ -652,10 +771,10 @@ export const MeetingsView: React.FC<MeetingsViewProps> = ({
                               key={value}
                               type="button"
                               onClick={() => setTime(value)}
-                              className={`px-2 py-1 rounded-lg border text-[11px] font-mono ${
+                              className={`px-2 py-1 rounded-lg border text-[11px] tabular-nums ${
                                 value === time
-                                  ? 'bg-emerald-600 border-emerald-500 text-white'
-                                  : 'bg-emerald-950/40 border-emerald-800/50 text-emerald-200 hover:bg-emerald-900/50'
+                                  ? 'bg-success-solid border-success-solid text-ink'
+                                  : 'bg-success-soft border-success-line text-success hover:bg-success-soft'
                               }`}
                             >
                               {value}
@@ -668,13 +787,13 @@ export const MeetingsView: React.FC<MeetingsViewProps> = ({
                 </>
               )}
               {clashes.length > 0 && (
-                <p className="flex items-start gap-1.5 text-[11px] text-amber-300">
+                <p className="flex items-start gap-1.5 text-[11px] text-warning">
                   <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-px" />
                   A esa hora está ocupado: {clashes.map((m) => firstName(m.name)).join(', ')}.
                 </p>
               )}
               {anyConnected && unknown.length > 0 && (
-                <p className="text-[11px] text-slate-500">
+                <p className="text-[11px] text-ink-4">
                   Sin calendario conectado (no se sabe si pueden): {unknown.map((m) => firstName(m.name)).join(', ')}.
                 </p>
               )}
@@ -686,11 +805,11 @@ export const MeetingsView: React.FC<MeetingsViewProps> = ({
                 checked={useCalendar}
                 disabled={!user.calendarConnected}
                 onChange={(e) => setUseCalendar(e.target.checked)}
-                className="mt-0.5 accent-purple-500"
+                className="mt-0.5 accent-brand"
               />
-              <span className="text-[11px] text-slate-300 leading-relaxed">
+              <span className="text-[11px] text-ink-2 leading-relaxed">
                 Crear en mi Google Calendar con enlace de Meet y enviar las invitaciones por correo
-                {!user.calendarConnected && <span className="block text-slate-500">Conecta tu calendario para activarlo.</span>}
+                {!user.calendarConnected && <span className="block text-ink-4">Conecta tu calendario para activarlo.</span>}
               </span>
             </label>
 
@@ -704,12 +823,12 @@ export const MeetingsView: React.FC<MeetingsViewProps> = ({
               />
             )}
 
-            {formError && <p className="text-[11px] text-rose-300">{formError}</p>}
+            {formError && <p className="text-[11px] text-danger">{formError}</p>}
 
             <button
               type="submit"
               disabled={saving}
-              className="w-full py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white font-semibold inline-flex items-center justify-center gap-2 min-h-[44px]"
+              className="w-full py-2.5 rounded-xl bg-brand hover:bg-brand-hover disabled:opacity-50 text-on-brand font-semibold inline-flex items-center justify-center gap-2 min-h-[44px]"
             >
               {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : useCalendar ? <Video className="w-4 h-4" /> : <CalendarPlus className="w-4 h-4" />}
               {useCalendar ? 'Crear reunión con Meet' : 'Agendar reunión'}

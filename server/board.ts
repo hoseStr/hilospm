@@ -23,9 +23,11 @@ import {
 import { handle } from './http.ts';
 import { appUrl } from './auth.ts';
 import { createEvent, deleteEvent, freeBusy, hasCalendar } from './calendar.ts';
+import { baseUrl, listCommunications, maybeAutoMinutes, registerCommunicationRoutes, sendPlanningSummary } from './communications.ts';
 import { listTeamInvitations } from './invitations.ts';
 import { demoMemberIdsByName, seedDemoProjectData } from './seed.ts';
 import {
+  AREAS,
   HttpError,
   MEETING_TYPES,
   POINTS,
@@ -83,6 +85,7 @@ boardRouter.get(
       meetings: listMeetings(p.id),
       voiceLogs: listVoiceLogs(p.id),
       invitations: listTeamInvitations(p.team_id),
+      communications: listCommunications(p.id),
     };
   })
 );
@@ -98,6 +101,23 @@ interface TaskFields {
   priority: string;
   assignee_id: string;
   tags: string;
+  acceptance_criteria: string;
+  definition_of_done: string;
+  area: string;
+  source_meeting_id: string;
+}
+
+const TASK_DEFAULTS = { acceptance_criteria: '[]', definition_of_done: '[]', area: '', source_meeting_id: '' };
+
+function definitionOfDone(value: unknown): string {
+  if (value === undefined || value === null) return '[]';
+  if (!Array.isArray(value)) throw new HttpError(400, '"definitionOfDone" debe ser una lista.');
+  return JSON.stringify(
+    value.slice(0, 12).map((item) => ({
+      text: str(item?.text, 'definitionOfDone.text', { max: 300, required: true }),
+      done: item?.done === true,
+    }))
+  );
 }
 
 /** Valida los campos de una tarea. Con partial, solo los que vengan en body. */
@@ -110,6 +130,14 @@ function taskFields(body: Record<string, unknown>, project: ProjectRow, partial:
   if (has('storyPoints')) f.story_points = oneOf(Number(body.storyPoints ?? 3), POINTS, 'storyPoints');
   if (has('priority')) f.priority = oneOf(body.priority ?? 'media', PRIORITIES, 'priority');
   if (has('tags')) f.tags = JSON.stringify(stringList(body.tags, 'tags', 10, 40));
+  if (has('acceptanceCriteria')) f.acceptance_criteria = JSON.stringify(stringList(body.acceptanceCriteria, 'acceptanceCriteria', 12, 500));
+  if (has('definitionOfDone')) f.definition_of_done = definitionOfDone(body.definitionOfDone);
+  if (has('area')) f.area = body.area ? oneOf(body.area, AREAS, 'area') : '';
+  if (has('sourceMeetingId')) {
+    const meetingId = str(body.sourceMeetingId, 'sourceMeetingId', { max: 64 });
+    if (meetingId && !getMeeting(project.id, meetingId)) throw new HttpError(400, 'La reunión de origen no existe en este proyecto.');
+    f.source_meeting_id = meetingId;
+  }
   if (has('sprintId')) {
     const sprintId = str(body.sprintId, 'sprintId', { required: true, max: 64 });
     if (!getSprint(project.id, sprintId)) throw new HttpError(400, 'El sprint no existe en este proyecto.');
@@ -129,9 +157,12 @@ function insertTask(project: ProjectRow, f: Partial<TaskFields>) {
     p: project.id,
   })!;
   run(
-    `INSERT INTO tasks (id, project_id, sprint_id, title, description, status, story_points, priority, assignee_id, tags, created_at, position)
-     VALUES (:id, :projectId, :sprint_id, :title, :description, :status, :story_points, :priority, :assignee_id, :tags, :createdAt, :pos)`,
+    `INSERT INTO tasks (id, project_id, sprint_id, title, description, status, story_points, priority, assignee_id, tags, created_at, position,
+                        acceptance_criteria, definition_of_done, area, source_meeting_id)
+     VALUES (:id, :projectId, :sprint_id, :title, :description, :status, :story_points, :priority, :assignee_id, :tags, :createdAt, :pos,
+             :acceptance_criteria, :definition_of_done, :area, :source_meeting_id)`,
     {
+      ...TASK_DEFAULTS,
       ...(f as TaskFields),
       id,
       projectId: project.id,
@@ -386,6 +417,108 @@ boardRouter.delete(
   })
 );
 
+/** Notas o transcripción de la reunión: la fuente para generar el backlog con IA. */
+boardRouter.patch(
+  '/projects/:projectId/meetings/:meetingId',
+  handle((req) => {
+    const p = req.project!;
+    const m = getMeeting(p.id, req.params.meetingId);
+    if (!m) throw new HttpError(404, 'La reunión no existe.');
+    const notes = str(req.body?.notes, 'notes', { max: 50000 });
+    run('UPDATE meetings SET notes = :notes WHERE id = :id', { id: m.id, notes });
+    // Si el proyecto tiene activadas las actas automáticas, se redacta y envía en segundo plano.
+    if (notes && notes !== m.notes) maybeAutoMinutes(p, m.id, baseUrl(req));
+    return { meeting: toMeeting(getMeeting(p.id, m.id)!) };
+  })
+);
+
+/* ----------------------------- Planificación ---------------------------- */
+
+/**
+ * Aplica una planificación: crea los sprints nuevos y reparte las historias (sprint y responsable).
+ * La propuesta la calcula el cliente con las reglas de asignación por rol; aquí se valida y se
+ * guarda todo en una sola transacción.
+ */
+boardRouter.post(
+  '/projects/:projectId/plan',
+  handle(async (req) => {
+    const p = req.project!;
+    if (req.teamRole !== 'leader') throw new HttpError(403, 'Solo el líder del equipo planifica los sprints.');
+    const body = req.body ?? {};
+    const rawSprints: unknown[] = Array.isArray(body.newSprints) ? body.newSprints : [];
+    const rawMoves: unknown[] = Array.isArray(body.moves) ? body.moves : [];
+    if (rawSprints.length > 12) throw new HttpError(400, 'Máximo 12 sprints nuevos por planificación.');
+    if (rawMoves.length === 0) throw new HttpError(400, 'No hay historias para planificar.');
+    if (rawMoves.length > 300) throw new HttpError(400, 'Demasiadas historias en una sola planificación.');
+
+    const newSprints = rawSprints.map((raw) => {
+      const s = (raw ?? {}) as Record<string, unknown>;
+      const startDate = isoDate(s.startDate, 'startDate');
+      const endDate = isoDate(s.endDate, 'endDate');
+      if (endDate < startDate) throw new HttpError(400, 'Un sprint termina antes de empezar.');
+      return {
+        key: str(s.key, 'key', { required: true, max: 20 }),
+        name: str(s.name, 'name', { required: true, max: 100 }),
+        goal: str(s.goal, 'goal', { max: 500 }) || 'Sin objetivo definido.',
+        startDate,
+        endDate,
+      };
+    });
+    const keys = new Set(newSprints.map((s) => s.key));
+    if (keys.size !== newSprints.length) throw new HttpError(400, 'Hay sprints repetidos.');
+
+    const openSprints = new Set(listSprints(p.id).filter((s) => s.status !== 'completed').map((s) => s.id));
+    const memberIds = new Set(listMembers(p.team_id).map((m) => m.id));
+    const seen = new Set<string>();
+    const moves = rawMoves.map((raw) => {
+      const m = (raw ?? {}) as Record<string, unknown>;
+      const taskId = str(m.taskId, 'taskId', { required: true, max: 64 });
+      const sprint = str(m.sprint, 'sprint', { required: true, max: 64 });
+      const assigneeId = str(m.assigneeId, 'assigneeId', { max: 64 });
+      if (seen.has(taskId)) throw new HttpError(400, 'Una historia aparece dos veces.');
+      seen.add(taskId);
+      if (!getTask(p.id, taskId)) throw new HttpError(400, 'Una de las historias no existe en este proyecto.');
+      if (!keys.has(sprint) && !openSprints.has(sprint)) throw new HttpError(400, 'Uno de los sprints de destino no existe o ya se cerró.');
+      if (assigneeId && !memberIds.has(assigneeId)) throw new HttpError(400, 'Uno de los responsables no es parte del equipo.');
+      return { taskId, sprint, assigneeId };
+    });
+
+    transaction(() => {
+      const ids = new Map<string, string>();
+      let hasActive = Boolean(one("SELECT 1 FROM sprints WHERE project_id = :p AND status = 'active'", { p: p.id }));
+      let { pos } = one<{ pos: number }>(
+        'SELECT COALESCE(MAX(position), 0) AS pos FROM sprints WHERE project_id = :p AND is_backlog = 0',
+        { p: p.id }
+      )!;
+      for (const s of newSprints) {
+        const id = newId();
+        ids.set(s.key, id);
+        run(
+          `INSERT INTO sprints (id, project_id, name, goal, start_date, end_date, status, position)
+           VALUES (:id, :p, :name, :goal, :startDate, :endDate, :status, :pos)`,
+          { id, p: p.id, name: s.name, goal: s.goal, startDate: s.startDate, endDate: s.endDate, status: hasActive ? 'planning' : 'active', pos: ++pos }
+        );
+        hasActive = true;
+      }
+      for (const m of moves) {
+        run('UPDATE tasks SET sprint_id = :sprint, assignee_id = :assignee WHERE id = :id AND project_id = :p', {
+          id: m.taskId,
+          p: p.id,
+          sprint: ids.get(m.sprint) ?? m.sprint,
+          assignee: m.assigneeId,
+        });
+      }
+    });
+    const communication =
+      body.notify === true
+        ? await sendPlanningSummary(p, moves.map((m) => m.taskId), baseUrl(req), req.user!.id, req.user!.email)
+        : undefined;
+    return { sprints: listSprints(p.id), tasks: listTasks(p.id), ...(communication ? { communication } : {}) };
+  })
+);
+
+registerCommunicationRoutes(boardRouter);
+
 /* ------------------------- Historial de comandos ------------------------ */
 
 boardRouter.post(
@@ -430,7 +563,7 @@ boardRouter.post(
     const memberIds = demoMemberIdsByName(listMembers(p.team_id));
     if (!memberIds) throw new HttpError(409, 'El equipo de ejemplo cambió y ya no se puede restaurar.');
     transaction(() => {
-      for (const table of ['tasks', 'meetings', 'voice_logs', 'sprints']) {
+      for (const table of ['tasks', 'meetings', 'voice_logs', 'sprints', 'communications']) {
         run(`DELETE FROM ${table} WHERE project_id = :p`, { p: p.id });
       }
       seedDemoProjectData(p.id, memberIds);

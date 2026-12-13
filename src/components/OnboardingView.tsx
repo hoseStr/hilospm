@@ -60,25 +60,25 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
   };
 
   const inputClass =
-    'w-full px-3.5 py-2.5 bg-slate-900/90 border border-purple-900/40 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-purple-500/80 min-h-[44px]';
+    'w-full px-3.5 py-2.5 bg-surface-2 border border-line rounded-xl text-sm text-ink placeholder:text-ink-4 focus:outline-none focus:ring-2 focus:ring-brand min-h-[44px]';
 
   return (
     <div className="max-w-xl mx-auto px-4 sm:px-6 py-10 pb-24">
       {invitations.length > 0 && (
-        <section className="mb-8 bg-[#121422]/90 border border-sky-800/50 rounded-2xl p-5 shadow-xl">
-          <h2 className="text-sm font-bold text-white flex items-center gap-2 mb-3">
-            <Mail className="w-4 h-4 text-sky-400" />
+        <section className="mb-8 bg-surface border border-info-line rounded-xl p-5 shadow-card">
+          <h2 className="text-sm font-bold text-ink flex items-center gap-2 mb-3">
+            <Mail className="w-4 h-4 text-info" />
             {invitations.length === 1 ? 'Tienes una invitación' : `Tienes ${invitations.length} invitaciones`}
           </h2>
           <div className="space-y-2">
             {invitations.map((inv) => (
               <div
                 key={inv.id}
-                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-950/60 border border-purple-900/30"
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-surface-2 border border-line"
               >
                 <div className="text-xs">
-                  <p className="text-white font-semibold text-sm">{inv.teamName}</p>
-                  <p className="text-slate-400">
+                  <p className="text-ink font-semibold text-sm">{inv.teamName}</p>
+                  <p className="text-ink-3">
                     {inv.invitedByName || 'El líder'} te invitó
                     {inv.role && inv.role !== 'Por asignar' ? ` como ${inv.role}` : ''}.
                   </p>
@@ -87,14 +87,14 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
                   <button
                     onClick={() => respond(inv.id, onDeclineInvitation)}
                     disabled={busyInvitation !== null}
-                    className="inline-flex items-center gap-1 px-3 py-2 rounded-lg text-xs text-slate-400 hover:text-white hover:bg-slate-800 disabled:opacity-50"
+                    className="inline-flex items-center gap-1 px-3 py-2 rounded-lg text-xs text-ink-3 hover:text-ink hover:bg-surface-3 disabled:opacity-50"
                   >
                     <X className="w-3.5 h-3.5" /> Rechazar
                   </button>
                   <button
                     onClick={() => respond(inv.id, onAcceptInvitation)}
                     disabled={busyInvitation !== null}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold text-white bg-purple-600 hover:bg-purple-500 disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold text-on-brand bg-brand hover:bg-brand-hover disabled:opacity-50"
                   >
                     {busyInvitation === inv.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
                     Unirme
@@ -107,27 +107,27 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
       )}
 
       <div className="mb-6">
-        <span className="text-xs font-semibold text-purple-400 uppercase tracking-wider">
+        <span className="text-xs font-semibold text-brand-ink uppercase tracking-wider">
           {firstTime ? `Hola, ${workspace.user.name.split(' ')[0]}` : 'Nuevo proyecto'}
         </span>
-        <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight mt-1">
+        <h1 className="text-xl sm:text-2xl font-bold text-ink tracking-tight mt-1">
           {firstTime && invitations.length > 0
             ? 'O crea tu propio equipo'
             : firstTime
             ? 'Crea tu equipo y tu primer proyecto'
             : 'Crea un proyecto'}
         </h1>
-        <p className="text-xs sm:text-sm text-slate-400 mt-2">
-          Quedarás como <strong className="text-slate-200">Líder de Proyecto</strong>: podrás invitar a tu equipo y asignar
+        <p className="text-xs sm:text-sm text-ink-3 mt-2">
+          Quedarás como <strong className="text-ink">Líder de Proyecto</strong>: podrás invitar a tu equipo y asignar
           roles. ¿Esperabas una invitación y no la ves? Pídele al líder que invite a{' '}
-          <span className="font-mono text-slate-300">{workspace.user.email}</span>.
+          <span className="tabular-nums text-ink-2">{workspace.user.email}</span>.
         </p>
       </div>
 
-      <form onSubmit={handleSubmit} className="bg-[#121422]/90 border border-purple-900/40 rounded-2xl p-5 sm:p-6 space-y-5 shadow-xl">
+      <form onSubmit={handleSubmit} className="bg-surface border border-line rounded-xl p-5 sm:p-6 space-y-5 shadow-card">
         <fieldset className="space-y-3">
-          <legend className="text-sm font-bold text-white flex items-center gap-2 mb-2">
-            <Users className="w-4 h-4 text-purple-400" /> Equipo
+          <legend className="text-sm font-bold text-ink flex items-center gap-2 mb-2">
+            <Users className="w-4 h-4 text-brand-ink" /> Equipo
           </legend>
           {leaderTeams.length > 0 && (
             <select value={teamChoice} onChange={(e) => setTeamChoice(e.target.value)} className={inputClass} aria-label="Equipo">
@@ -153,8 +153,8 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
         </fieldset>
 
         <fieldset className="space-y-3">
-          <legend className="text-sm font-bold text-white flex items-center gap-2 mb-2">
-            <FolderPlus className="w-4 h-4 text-purple-400" /> Proyecto
+          <legend className="text-sm font-bold text-ink flex items-center gap-2 mb-2">
+            <FolderPlus className="w-4 h-4 text-brand-ink" /> Proyecto
           </legend>
           <input
             required
@@ -174,21 +174,21 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
             aria-label="Contexto del proyecto"
             className={`${inputClass} text-xs leading-relaxed`}
           />
-          <p className="text-[11px] text-slate-500">Se crea con un backlog general y un primer sprint de dos semanas.</p>
+          <p className="text-[11px] text-ink-4">Se crea con un backlog general y un primer sprint de dos semanas.</p>
         </fieldset>
 
-        {error && <p className="text-xs text-amber-300">{error}</p>}
+        {error && <p className="text-xs text-warning">{error}</p>}
 
         <div className="flex items-center justify-end gap-3 pt-2">
           {onCancel && (
-            <button type="button" onClick={onCancel} className="px-4 py-2 text-xs text-slate-400 hover:text-white">
+            <button type="button" onClick={onCancel} className="px-4 py-2 text-xs text-ink-3 hover:text-ink">
               Cancelar
             </button>
           )}
           <button
             type="submit"
             disabled={isSaving}
-            className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 disabled:opacity-50 min-h-[44px]"
+            className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold text-on-brand bg-brand hover:bg-brand-hover disabled:opacity-50 min-h-[44px]"
           >
             {isSaving && <Loader2 className="w-4 h-4 animate-spin" />}
             Crear proyecto

@@ -2,6 +2,7 @@ import { ExtractionResult, Task, TeamMember, VoiceAction } from '../types';
 import { parseCommandLocally } from './localCommandParser';
 import { extractRequirementsLocally } from './localRequirements';
 import { userTimeZone } from './dates';
+import { defaultDefinitionOfDone } from './planning';
 
 export interface AiStatus {
   ai: boolean;
@@ -105,7 +106,7 @@ export function blobToBase64(blob: Blob): Promise<string> {
  */
 export async function extractRequirements(
   input: { transcript?: string; audio?: AudioPayload },
-  members: TeamMember[]
+  project: { name: string; description: string }
 ): Promise<ExtractionResult> {
   const status = await getAiStatus();
   if (!status.ai) {
@@ -118,22 +119,18 @@ export async function extractRequirements(
 
   const result = await postJson<Omit<ExtractionResult, 'source'>>(
     '/api/requirements',
-    {
-      ...input,
-      members: members.map((m) => ({
-        id: m.id,
-        name: m.name,
-        role: m.role,
-        technologies: m.technologies.map((t) => `${t.name} (${t.level})`),
-        freeHours: Math.max(0, m.weeklyHours - m.assignedHours),
-      })),
-    },
+    { ...input, project },
     120000
   );
 
   return {
     ...result,
-    requirements: (result.requirements ?? []).map((r, i) => ({ ...r, id: `req-${Date.now()}-${i}` })),
+    requirements: (result.requirements ?? []).map((r, i) => ({
+      ...r,
+      id: `req-${Date.now()}-${i}`,
+      tags: r.tags ?? [],
+      definitionOfDone: r.definitionOfDone?.length ? r.definitionOfDone : defaultDefinitionOfDone(r.area),
+    })),
     source: 'ia',
   };
 }

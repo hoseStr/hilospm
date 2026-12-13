@@ -50,6 +50,10 @@ interface TaskRow {
   assignee_id: string;
   tags: string;
   created_at: string;
+  acceptance_criteria: string;
+  definition_of_done: string;
+  area: string;
+  source_meeting_id: string;
 }
 
 interface MeetingRow {
@@ -66,6 +70,9 @@ interface MeetingRow {
   organizer_name: string | null;
   google_event_id: string;
   calendar_url: string;
+  notes: string;
+  minutes: string;
+  minutes_sent_at: string;
 }
 
 interface VoiceLogRow {
@@ -85,6 +92,11 @@ export interface ProjectRow {
   github_repo: string;
   is_demo: number;
   created_at: string;
+  auto_minutes: number;
+  weekly_report: number;
+  report_emails: string;
+  last_weekly_report: string;
+  wip_limits: string;
 }
 
 export const toUser = (u: UserRow) => ({
@@ -135,6 +147,10 @@ export const toTask = (t: TaskRow) => ({
   assigneeId: t.assignee_id,
   tags: parseJsonArray<string>(t.tags),
   createdAt: t.created_at,
+  acceptanceCriteria: parseJsonArray<string>(t.acceptance_criteria),
+  definitionOfDone: parseJsonArray<{ text: string; done: boolean }>(t.definition_of_done),
+  area: t.area,
+  sourceMeetingId: t.source_meeting_id,
 });
 
 export const toMeeting = (m: MeetingRow) => ({
@@ -146,6 +162,9 @@ export const toMeeting = (m: MeetingRow) => ({
   attendeeIds: parseJsonArray<string>(m.attendee_ids),
   guestEmails: parseJsonArray<string>(m.guest_emails),
   agenda: m.agenda,
+  notes: m.notes,
+  minutes: parseMinutes(m.minutes),
+  minutesSentAt: m.minutes_sent_at,
   organizerId: m.organizer_id ?? '',
   organizerName: m.organizer_name ?? '',
   onCalendar: Boolean(m.google_event_id),
@@ -180,7 +199,40 @@ export const toProject = (p: ProjectRow) => ({
   githubRepo: p.github_repo,
   isDemo: p.is_demo === 1,
   createdAt: p.created_at,
+  settings: {
+    autoMinutes: p.auto_minutes === 1,
+    weeklyReport: p.weekly_report === 1,
+    reportEmails: parseJsonArray<string>(p.report_emails),
+    wipLimits: parseWipLimits(p.wip_limits),
+  },
 });
+
+/** Límites WIP por estado del tablero; 0 o ausente = sin límite. */
+export function parseWipLimits(raw: string): Record<string, number> {
+  try {
+    const v = JSON.parse(raw || '{}');
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Acta guardada como JSON en la reunión (vacío si aún no se genera). */
+export function parseMinutes(raw: string) {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as {
+      summary: string;
+      decisions: string[];
+      actionItems: { task: string; owner: string; due: string }[];
+      nextSteps: string[];
+      source: 'ia' | 'local';
+      generatedAt: string;
+    };
+  } catch {
+    return null;
+  }
+}
 
 /* ------------------------------ Consultas ------------------------------ */
 

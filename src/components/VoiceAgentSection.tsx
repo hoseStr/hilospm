@@ -288,12 +288,12 @@ export const VoiceAgentSection: React.FC<VoiceAgentSectionProps> = ({
       {/* Header */}
       <div className="mb-6">
         <div className="flex items-center gap-2 mb-1">
-          <span className="text-xs font-semibold text-purple-400 uppercase tracking-wider">Copiloto por lenguaje natural</span>
-          <span className="text-xs text-slate-500">·</span>
-          <span className="text-xs text-slate-400">Control por voz manos libres</span>
+          <span className="text-xs font-semibold text-brand-ink uppercase tracking-wider">Copiloto por lenguaje natural</span>
+          <span className="text-xs text-ink-4">·</span>
+          <span className="text-xs text-ink-3">Control por voz manos libres</span>
         </div>
-        <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">Agente de Voz HiloSPM</h1>
-        <p className="text-xs sm:text-sm text-slate-400 mt-1 max-w-2xl">
+        <h1 className="text-xl sm:text-2xl font-bold text-ink tracking-tight">Agente de Voz HiloSPM</h1>
+        <p className="text-xs sm:text-sm text-ink-3 mt-1 max-w-2xl">
           Habla o escribe en español: asigna tareas, cámbialas de columna, crea nuevas o agenda reuniones. El agente valida cada
           orden contra el tablero antes de aplicarla.
         </p>
@@ -302,25 +302,25 @@ export const VoiceAgentSection: React.FC<VoiceAgentSectionProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Panel principal */}
         <div className="lg:col-span-7 space-y-6">
-          <div className="bg-[#121422]/90 border border-purple-900/40 rounded-3xl p-6 sm:p-8 shadow-2xl relative overflow-hidden">
+          <div className="bg-surface border border-line rounded-2xl p-6 sm:p-8 shadow-pop relative overflow-hidden">
             <div
               className={`absolute -top-12 -right-12 w-48 h-48 rounded-full blur-[70px] pointer-events-none transition-all duration-700 ${
-                isListening ? 'bg-purple-500/40 scale-125' : 'bg-purple-900/20'
+                isListening ? 'bg-brand-hover scale-125' : 'bg-brand-soft'
               }`}
             />
 
             <div className="flex flex-col items-center text-center max-w-md mx-auto relative z-10">
               <div className="relative my-4">
-                {isListening && <div className="absolute inset-0 rounded-full bg-purple-500/30 animate-ping" />}
+                {isListening && <div className="absolute inset-0 rounded-full bg-brand-hover animate-ping" />}
                 <button
                   type="button"
                   onClick={toggleListening}
                   disabled={isProcessing}
                   aria-pressed={isListening}
-                  className={`w-24 h-24 rounded-full flex items-center justify-center text-white transition-all shadow-xl disabled:opacity-60 ${
+                  className={`w-24 h-24 rounded-full flex items-center justify-center text-ink transition-all shadow-card disabled:opacity-60 ${
                     isListening
-                      ? 'bg-rose-600 hover:bg-rose-500 shadow-rose-900/60 glow-voice-active scale-105'
-                      : 'bg-gradient-to-tr from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 shadow-purple-900/50'
+                      ? 'bg-danger-solid hover:bg-danger-solid glow-voice-active scale-105'
+                      : 'bg-brand hover:bg-brand-hover '
                   }`}
                   title={isListening ? 'Detener micrófono' : 'Hablar'}
                   aria-label={isListening ? 'Detener micrófono' : 'Hablar'}
@@ -334,33 +334,33 @@ export const VoiceAgentSection: React.FC<VoiceAgentSectionProps> = ({
               </div>
 
               <div className="flex items-center gap-3 mb-3">
-                <span className="text-xs font-semibold text-white">
+                <span className="text-xs font-semibold text-ink">
                   {isProcessing ? 'Interpretando...' : isListening ? 'Escuchando... suelta la frase y espera' : 'Presiona para hablar'}
                 </span>
                 <button
                   type="button"
                   onClick={() => setSpeakReplies((v) => !v)}
-                  className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-white"
+                  className="inline-flex items-center gap-1 text-[11px] text-ink-3 hover:text-ink"
                   title="Leer en voz alta las respuestas"
                 >
-                  {speakReplies ? <Volume2 className="w-3.5 h-3.5 text-purple-400" /> : <VolumeX className="w-3.5 h-3.5" />}
+                  {speakReplies ? <Volume2 className="w-3.5 h-3.5 text-brand-ink" /> : <VolumeX className="w-3.5 h-3.5" />}
                   {speakReplies ? 'Voz activada' : 'Voz desactivada'}
                 </button>
               </div>
 
               {!speechSupported && !micError && (
-                <p className="text-[11px] text-amber-300/90 mb-3">
+                <p className="text-[11px] text-warning mb-3">
                   Este navegador no permite dictado. Escribe los comandos o usa Chrome/Edge.
                 </p>
               )}
-              {micError && <p className="text-[11px] text-amber-300 mb-3">{micError}</p>}
+              {micError && <p className="text-[11px] text-warning mb-3">{micError}</p>}
 
               {isListening && (
                 <div className="flex items-center justify-center gap-1.5 h-8 mb-4" aria-hidden>
                   {[24, 38, 16, 42, 28, 48, 20, 36, 44, 26, 32].map((height, i) => (
                     <div
                       key={i}
-                      className="w-1 bg-purple-400 rounded-full animate-pulse"
+                      className="w-1 bg-brand-hover rounded-full animate-pulse"
                       style={{ height: `${height}px`, animationDelay: `${i * 120}ms` }}
                     />
                   ))}
@@ -375,14 +375,14 @@ export const VoiceAgentSection: React.FC<VoiceAgentSectionProps> = ({
                     onChange={(e) => setTranscript(e.target.value)}
                     placeholder='Di o escribe: "Asignar Migrar base de datos a Mateo"'
                     aria-label="Comando"
-                    className="w-full pl-4 pr-12 py-3 bg-slate-900/90 border border-purple-900/40 rounded-2xl text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-purple-500/80 min-h-[48px]"
+                    className="w-full pl-4 pr-12 py-3 bg-surface-2 border border-line rounded-xl text-xs sm:text-sm text-ink placeholder:text-ink-4 focus:outline-none focus:ring-2 focus:ring-brand min-h-[48px]"
                   />
                   <button
                     type="submit"
                     title="Ejecutar comando"
                     aria-label="Ejecutar comando"
                     disabled={isProcessing || !transcript.trim()}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-xl bg-purple-600 hover:bg-purple-500 disabled:opacity-40 flex items-center justify-center text-white transition-colors"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-xl bg-brand hover:bg-brand-hover disabled:opacity-40 flex items-center justify-center text-on-brand transition-colors"
                   >
                     {isProcessing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
                   </button>
@@ -393,8 +393,8 @@ export const VoiceAgentSection: React.FC<VoiceAgentSectionProps> = ({
                 <div
                   className={`w-full mt-4 p-3.5 rounded-xl border text-xs text-left flex items-start gap-2.5 ${
                     commandFeedback.type === 'success'
-                      ? 'bg-emerald-950/40 border-emerald-800/40 text-emerald-300'
-                      : 'bg-amber-950/40 border-amber-800/40 text-amber-300'
+                      ? 'bg-success-soft border-success-line text-success'
+                      : 'bg-warning-soft border-warning-line text-warning'
                   }`}
                 >
                   {commandFeedback.type === 'success' ? (
@@ -410,8 +410,8 @@ export const VoiceAgentSection: React.FC<VoiceAgentSectionProps> = ({
               )}
             </div>
 
-            <div className="mt-8 pt-6 border-t border-purple-900/30">
-              <span className="text-xs font-semibold text-slate-300 block mb-3">💡 Comandos de ejemplo (un clic):</span>
+            <div className="mt-8 pt-6 border-t border-line">
+              <span className="text-xs font-semibold text-ink-2 block mb-3">💡 Comandos de ejemplo (un clic):</span>
               <div className="flex flex-wrap gap-2">
                 {QUICK_COMMANDS.map((sample) => (
                   <button
@@ -422,9 +422,9 @@ export const VoiceAgentSection: React.FC<VoiceAgentSectionProps> = ({
                       setTranscript(sample);
                       executeCommand(sample);
                     }}
-                    className="px-3 py-1.5 rounded-xl bg-slate-900/80 hover:bg-purple-900/40 border border-purple-900/40 hover:border-purple-600/50 text-[11px] text-slate-300 hover:text-white transition-all text-left flex items-center gap-1.5 disabled:opacity-50"
+                    className="px-3 py-1.5 rounded-xl bg-surface-2 hover:bg-brand-soft border border-line hover:border-brand text-[11px] text-ink-2 hover:text-ink transition-all text-left flex items-center gap-1.5 disabled:opacity-50"
                   >
-                    <Volume2 className="w-3 h-3 text-purple-400 shrink-0" />
+                    <Volume2 className="w-3 h-3 text-brand-ink shrink-0" />
                     <span>{sample}</span>
                   </button>
                 ))}
@@ -433,41 +433,41 @@ export const VoiceAgentSection: React.FC<VoiceAgentSectionProps> = ({
           </div>
 
           {/* Historial */}
-          <div className="bg-[#121422]/90 border border-purple-900/40 rounded-2xl p-4 sm:p-6 shadow-xl">
-            <div className="flex items-center justify-between pb-3 mb-4 border-b border-purple-900/30">
+          <div className="bg-surface border border-line rounded-xl p-4 sm:p-6 shadow-card">
+            <div className="flex items-center justify-between pb-3 mb-4 border-b border-line">
               <div className="flex items-center gap-2">
-                <History className="w-4 h-4 text-purple-400" />
-                <h3 className="text-sm font-bold text-white">Historial de comandos</h3>
+                <History className="w-4 h-4 text-brand-ink" />
+                <h3 className="text-sm font-bold text-ink">Historial de comandos</h3>
               </div>
-              <span className="text-[11px] text-slate-400 font-mono tabular-nums">{voiceLogs.length} registrados</span>
+              <span className="text-[11px] text-ink-3 tabular-nums">{voiceLogs.length} registrados</span>
             </div>
 
-            {voiceLogs.length === 0 && <p className="text-xs text-slate-500">Aún no hay comandos.</p>}
+            {voiceLogs.length === 0 && <p className="text-xs text-ink-4">Aún no hay comandos.</p>}
             <div className="space-y-2.5 max-h-[420px] overflow-y-auto pr-1">
               {voiceLogs.map((log) => (
                 <div
                   key={log.id}
-                  className="p-3 rounded-xl bg-slate-950/60 border border-purple-900/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                  className="p-3 rounded-xl bg-surface-2 border border-line flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
                 >
                   <div className="min-w-0">
-                    <p className="text-slate-200 font-medium font-mono text-[11px] break-words">"{log.rawVoice}"</p>
-                    <p className="text-slate-400 text-[11px] mt-0.5">→ {log.interpretedAction}</p>
+                    <p className="text-ink font-medium tabular-nums text-[11px] break-words">"{log.rawVoice}"</p>
+                    <p className="text-ink-3 text-[11px] mt-0.5">→ {log.interpretedAction}</p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     {log.source && (
                       <span
-                        className="text-[10px] font-mono text-slate-400 border border-slate-700/60 px-1.5 py-0.5 rounded"
+                        className="text-[10px] tabular-nums text-ink-3 border border-line px-1.5 py-0.5 rounded"
                         title={log.source === 'ia' ? 'Interpretado con Gemini' : 'Interpretado sin IA'}
                       >
                         {log.source === 'ia' ? 'IA' : 'local'}
                       </span>
                     )}
-                    <span className="text-[10px] font-mono text-slate-500 tabular-nums">{formatTimestamp(log.timestamp)}</span>
+                    <span className="text-[10px] tabular-nums text-ink-4 tabular-nums">{formatTimestamp(log.timestamp)}</span>
                     <span
                       className={`text-[10px] font-medium px-2 py-0.5 rounded border ${
                         log.status === 'éxito'
-                          ? 'text-emerald-400 bg-emerald-950/60 border-emerald-800/40'
-                          : 'text-amber-400 bg-amber-950/60 border-amber-800/40'
+                          ? 'text-success bg-success-soft border-success-line'
+                          : 'text-warning bg-warning-soft border-warning-line'
                       }`}
                     >
                       {log.status}
@@ -481,35 +481,35 @@ export const VoiceAgentSection: React.FC<VoiceAgentSectionProps> = ({
 
         {/* Reuniones */}
         <div className="lg:col-span-5 space-y-6">
-          <div className="bg-[#121422]/90 border border-purple-900/40 rounded-2xl p-5 sm:p-6 shadow-xl">
-            <div className="flex items-center justify-between pb-3 mb-4 border-b border-purple-900/30">
+          <div className="bg-surface border border-line rounded-xl p-5 sm:p-6 shadow-card">
+            <div className="flex items-center justify-between pb-3 mb-4 border-b border-line">
               <div className="flex items-center gap-2">
-                <Calendar className="w-4 h-4 text-purple-400" />
-                <h3 className="text-sm font-bold text-white">Próximas reuniones</h3>
+                <Calendar className="w-4 h-4 text-brand-ink" />
+                <h3 className="text-sm font-bold text-ink">Próximas reuniones</h3>
               </div>
-              <span className="text-xs text-purple-400 font-mono tabular-nums">{upcoming.length}</span>
+              <span className="text-xs text-brand-ink tabular-nums">{upcoming.length}</span>
             </div>
-            <p className="text-xs text-slate-400 mb-4 leading-relaxed">
-              Prueba: <span className="font-mono text-slate-300">"Agendar levantamiento con el cliente el jueves a las 10"</span>.
+            <p className="text-xs text-ink-3 mb-4 leading-relaxed">
+              Prueba: <span className="tabular-nums text-ink-2">"Agendar levantamiento con el cliente el jueves a las 10"</span>.
               {calendarConnected
                 ? ' Se crea en tu Google Calendar con enlace de Meet.'
                 : ' Conecta tu Google Calendar en Reuniones para crearlas con enlace de Meet.'}
             </p>
-            {upcoming.length === 0 && <p className="text-xs text-slate-500 mb-3">No hay reuniones próximas.</p>}
+            {upcoming.length === 0 && <p className="text-xs text-ink-4 mb-3">No hay reuniones próximas.</p>}
             <ul className="space-y-2">
               {upcoming.slice(0, 4).map((m) => (
-                <li key={m.id} className="bg-slate-950/70 border border-purple-900/30 rounded-xl px-3.5 py-2.5">
+                <li key={m.id} className="bg-surface-2 border border-line rounded-xl px-3.5 py-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] uppercase tracking-wider text-purple-400 font-semibold">{MEETING_LABEL[m.type]}</span>
+                    <span className="text-[10px] uppercase tracking-wider text-brand-ink font-semibold">{MEETING_LABEL[m.type]}</span>
                     {m.meetLink && (
-                      <a href={m.meetLink} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[11px] text-purple-300 hover:text-white">
+                      <a href={m.meetLink} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[11px] text-brand-ink hover:text-ink">
                         <Video className="w-3 h-3" /> Meet
                       </a>
                     )}
                   </div>
-                  <p className="text-xs font-semibold text-white truncate">{m.title}</p>
-                  <p className="flex items-center gap-1.5 text-[11px] text-slate-400 font-mono tabular-nums mt-0.5">
-                    <Clock className="w-3 h-3 text-purple-400" />
+                  <p className="text-xs font-semibold text-ink truncate">{m.title}</p>
+                  <p className="flex items-center gap-1.5 text-[11px] text-ink-3 tabular-nums mt-0.5">
+                    <Clock className="w-3 h-3 text-brand-ink" />
                     {formatMeetingRange(m.startISO, m.durationMinutes)}
                   </p>
                 </li>
@@ -518,9 +518,9 @@ export const VoiceAgentSection: React.FC<VoiceAgentSectionProps> = ({
             <button
               type="button"
               onClick={onOpenMeetings}
-              className="mt-4 w-full py-2.5 px-3 rounded-xl bg-purple-900/30 hover:bg-purple-900/50 border border-purple-700/40 text-purple-200 text-xs font-semibold flex items-center justify-center gap-2 transition-colors min-h-[44px]"
+              className="mt-4 w-full py-2.5 px-3 rounded-xl bg-brand-soft hover:bg-brand-soft border border-brand-line text-brand-ink text-xs font-semibold flex items-center justify-center gap-2 transition-colors min-h-[44px]"
             >
-              <CalendarPlus className="w-4 h-4 text-purple-400" /> Ver y agendar reuniones
+              <CalendarPlus className="w-4 h-4 text-brand-ink" /> Ver y agendar reuniones
             </button>
           </div>
         </div>

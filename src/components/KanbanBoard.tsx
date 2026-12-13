@@ -1,17 +1,13 @@
 import React, { useState } from 'react';
-import { 
-  Task, 
-  TaskStatus, 
-  TaskPriority, 
-  TeamMember, 
-  Sprint 
-} from '../types';
+import { Area, DoneItem, Task, TaskStatus, TaskPriority, TeamMember, Sprint } from '../types';
+import { AREAS, AREA_STYLE, defaultDefinitionOfDone } from '../lib/planning';
 import { 
   Plus, 
   Search, 
   Filter, 
   ChevronRight, 
   ChevronLeft, 
+  ChevronDown,
   CheckCircle2, 
   AlertCircle, 
   Clock, 
@@ -23,9 +19,12 @@ import {
   Pencil,
   Flag,
   CalendarRange,
-  GripVertical
+  GripVertical,
+  ListChecks,
+  Trash2,
 } from 'lucide-react';
 import { addDays, formatShortDate, toDateInput, workdaysUntil } from '../lib/dates';
+import { usePersistentState } from '../lib/storage';
 
 interface KanbanBoardProps {
   tasks: Task[];
@@ -40,6 +39,14 @@ interface KanbanBoardProps {
   onDeleteTask: (taskId: string) => void;
   onCreateSprint: (sprint: Omit<Sprint, 'id'>) => void;
   onCompleteSprint: (sprintId: string, moveOpenTo: string) => void;
+  /** Solo para el líder: abre la planificación del backlog en sprints. */
+  onPlanSprints?: () => void;
+  /** Historias del backlog del producto pendientes de planificar. */
+  backlogPending?: number;
+  /** Límite de tareas por columna (trabajo en curso). */
+  wipLimits?: Partial<Record<TaskStatus, number>>;
+  /** Solo para el líder: cambiar el límite WIP de una columna (0 = sin límite). */
+  onChangeWipLimit?: (status: TaskStatus, limit: number) => void;
 }
 
 const STATUS_LABEL: Record<TaskStatus, string> = {
@@ -49,12 +56,23 @@ const STATUS_LABEL: Record<TaskStatus, string> = {
   done: 'Completado',
 };
 
-const COLUMNS: { id: TaskStatus; label: string; dotColor: string }[] = [
-  { id: 'backlog', label: 'Por Hacer / Backlog', dotColor: 'bg-slate-400' },
-  { id: 'in_progress', label: 'En Progreso', dotColor: 'bg-purple-400' },
-  { id: 'review', label: 'En Revisión (QA)', dotColor: 'bg-amber-400' },
-  { id: 'done', label: 'Completado', dotColor: 'bg-emerald-400' },
+const COLUMNS: { id: TaskStatus; label: string; short: string; dotColor: string; topBorder: string }[] = [
+  { id: 'backlog', label: 'Por hacer', short: 'Por hacer', dotColor: 'bg-line-strong', topBorder: 'border-t-line-strong' },
+  { id: 'in_progress', label: 'En progreso', short: 'En curso', dotColor: 'bg-info-solid', topBorder: 'border-t-info-solid' },
+  { id: 'review', label: 'En revisión', short: 'Revisión', dotColor: 'bg-warning-solid', topBorder: 'border-t-warning-solid' },
+  { id: 'done', label: 'Completado', short: 'Hechas', dotColor: 'bg-success-solid', topBorder: 'border-t-success-solid' },
 ];
+
+/** Prioridad: franja de color a la izquierda de la tarjeta (el color solo marca lo que importa). */
+const PRIORITY: Record<TaskPriority, { bar: string }> = {
+  urgente: { bar: 'bg-danger-solid' },
+  alta: { bar: 'bg-warning-solid' },
+  media: { bar: 'bg-info-solid' },
+  baja: { bar: 'bg-line' },
+};
+
+type Density = 'compacta' | 'normal' | 'detallada';
+type GroupBy = 'ninguno' | 'persona';
 
 export const KanbanBoard: React.FC<KanbanBoardProps> = ({
   tasks,
@@ -69,7 +87,16 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
   onDeleteTask,
   onCreateSprint,
   onCompleteSprint,
+  onPlanSprints,
+  backlogPending = 0,
+  wipLimits = {},
+  onChangeWipLimit,
 }) => {
+  const [density, setDensity] = usePersistentState<Density>('densidadTablero', 'normal');
+  const [groupBy, setGroupBy] = usePersistentState<GroupBy>('agruparTablero', 'ninguno');
+  const [collapsedLanes, setCollapsedLanes] = useState<string[]>([]);
+  const [editingWip, setEditingWip] = useState<TaskStatus | null>(null);
+  const [wipDraft, setWipDraft] = useState('');
   const [selectedMobileColumn, setSelectedMobileColumn] = useState<TaskStatus>('in_progress');
   const [searchQuery, setSearchQuery] = useState('');
   const [assigneeFilter, setAssigneeFilter] = useState('all');
@@ -85,10 +112,13 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
   const [newTags, setNewTags] = useState('Frontend, React');
   const [newSprintId, setNewSprintId] = useState(activeSprintId);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
+  const [newArea, setNewArea] = useState<Area | ''>('');
+  const [newCriteria, setNewCriteria] = useState('');
+  const [newDoD, setNewDoD] = useState<DoneItem[]>([]);
 
   // Arrastrar y soltar
   const [draggingId, setDraggingId] = useState<string | null>(null);
-  const [dragOverColumn, setDragOverColumn] = useState<TaskStatus | null>(null);
+  const [dragOverColumn, setDragOverColumn] = useState<string | null>(null);
 
   // Sprints
   const [isSprintModalOpen, setIsSprintModalOpen] = useState(false);
@@ -108,6 +138,9 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
     setNewAssignee(members[0]?.id || '');
     setNewStatus(status);
     setNewTags('');
+    setNewArea('');
+    setNewCriteria('');
+    setNewDoD(defaultDefinitionOfDone('').map((text) => ({ text, done: false })));
     setNewSprintId(activeSprintId === 'all' ? sprints.find((s) => s.status === 'active')?.id || sprints[0]?.id || '' : activeSprintId);
     setIsCreateModalOpen(true);
   };
@@ -121,6 +154,9 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
     setNewAssignee(task.assigneeId);
     setNewStatus(task.status);
     setNewTags(task.tags.join(', '));
+    setNewArea(task.area ?? '');
+    setNewCriteria((task.acceptanceCriteria ?? []).join('\n'));
+    setNewDoD(task.definitionOfDone ?? []);
     setNewSprintId(task.sprintId);
     setIsCreateModalOpen(true);
   };
@@ -144,11 +180,13 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [isCreateModalOpen, isSprintModalOpen, isCloseSprintOpen]);
 
-  const handleDrop = (status: TaskStatus, e: React.DragEvent) => {
+  /** Soltar en una columna cambia el estado; en el carril de otra persona, además la reasigna. */
+  const handleDrop = (status: TaskStatus, e: React.DragEvent, laneAssignee?: string) => {
     e.preventDefault();
     const id = e.dataTransfer.getData('text/plain') || draggingId;
     const task = tasks.find((t) => t.id === id);
     if (task && task.status !== status) onUpdateTaskStatus(task.id, status);
+    if (task && laneAssignee !== undefined && task.assigneeId !== laneAssignee) onAssignTask(task.id, laneAssignee);
     setDraggingId(null);
     setDragOverColumn(null);
   };
@@ -201,6 +239,9 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
       priority: newPriority,
       assigneeId: newAssignee,
       tags: newTags.split(',').map((t) => t.trim()).filter(Boolean),
+      area: newArea,
+      acceptanceCriteria: newCriteria.split('\n').map((c) => c.trim()).filter(Boolean),
+      definitionOfDone: newDoD.map((d) => ({ ...d, text: d.text.trim() })).filter((d) => d.text),
     };
 
     if (editingTask) onUpdateTask({ ...editingTask, ...data });
@@ -211,13 +252,13 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
   const getPriorityStyle = (priority: TaskPriority) => {
     switch (priority) {
       case 'urgente':
-        return 'text-rose-400 bg-rose-950/50 border-rose-800/40';
+        return 'text-danger bg-danger-soft border-danger-line';
       case 'alta':
-        return 'text-amber-400 bg-amber-950/50 border-amber-800/40';
+        return 'text-warning bg-warning-soft border-warning-line';
       case 'media':
-        return 'text-purple-400 bg-purple-950/50 border-purple-800/40';
+        return 'text-brand-ink bg-brand-soft border-brand-line';
       case 'baja':
-        return 'text-slate-400 bg-slate-900/60 border-slate-800/40';
+        return 'text-ink-3 bg-surface-2 border-line';
     }
   };
 
@@ -235,155 +276,421 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
     return null;
   };
 
+  /* ------------------------------ Tarjeta ------------------------------ */
+  const renderCard = (task: Task) => {
+    const assignee = members.find((m) => m.id === task.assigneeId);
+    const prevStatus = getPrevStatus(task.status);
+    const nextStatus = getNextStatus(task.status);
+    const dod = task.definitionOfDone ?? [];
+    const dodDone = dod.filter((d) => d.done).length;
+    const showChips = density !== 'compacta';
+    const detailed = density === 'detallada';
+
+    return (
+      <div
+        key={task.id}
+        draggable
+        onDragStart={(e) => {
+          e.dataTransfer.setData('text/plain', task.id);
+          e.dataTransfer.effectAllowed = 'move';
+          setDraggingId(task.id);
+        }}
+        onDragEnd={() => {
+          setDraggingId(null);
+          setDragOverColumn(null);
+        }}
+        className={`group relative bg-surface border border-line rounded-lg shadow-card hover:border-line-strong/50 hover:shadow-pop transition-[box-shadow,border-color] cursor-grab active:cursor-grabbing pl-3.5 pr-2.5 ${
+          density === 'compacta' ? 'py-2' : 'py-2.5'
+        } ${draggingId === task.id ? 'opacity-40' : ''}`}
+      >
+        <span
+          className={`absolute left-0 top-2 bottom-2 w-[3px] rounded-r ${PRIORITY[task.priority].bar}`}
+          title={`Prioridad ${task.priority}`}
+          aria-hidden
+        />
+        <div className="flex items-start gap-2">
+          <button
+            type="button"
+            onClick={() => openEditModal(task)}
+            className="flex-1 min-w-0 text-left text-[13px] font-medium text-ink leading-snug hover:text-brand-ink"
+            title="Editar tarea"
+          >
+            <span className="sr-only">Prioridad {task.priority}. </span>
+            {task.title}
+          </button>
+          <span className="shrink-0 mt-px text-[11px] font-semibold tabular-nums text-ink-3 bg-surface-3 rounded px-1.5 py-px" title="Story points">
+            {task.storyPoints}
+          </span>
+        </div>
+
+        {detailed && task.description && <p className="text-xs text-ink-3 line-clamp-2 leading-relaxed mt-1.5">{task.description}</p>}
+
+        {showChips && (task.area || dod.length > 0 || task.priority === 'urgente' || (detailed && task.tags.length > 0)) && (
+          <div className="flex flex-wrap items-center gap-1 mt-2">
+            {task.priority === 'urgente' && (
+              <span className="text-[10px] font-semibold uppercase tracking-wide px-1.5 py-px rounded text-danger bg-danger-soft">Urgente</span>
+            )}
+            {task.area && <span className={`text-[10px] font-medium px-1.5 py-px rounded border ${AREA_STYLE[task.area]}`}>{task.area}</span>}
+            {dod.length > 0 && (
+              <span
+                title="Definición de Listo"
+                className={`inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-px rounded ${
+                  dodDone === dod.length ? 'text-success bg-success-soft' : 'text-ink-3 bg-surface-3'
+                }`}
+              >
+                <ListChecks className="w-3 h-3" />
+                Listo {dodDone}/{dod.length}
+              </span>
+            )}
+            {detailed &&
+              task.tags.map((tag) => (
+                <span key={tag} className="text-[10px] text-ink-3 px-1.5 py-px rounded border border-line">
+                  {tag}
+                </span>
+              ))}
+          </div>
+        )}
+
+        <div className="flex items-center justify-between gap-2 mt-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            {assignee?.avatar ? (
+              <img src={assignee.avatar} alt="" referrerPolicy="no-referrer" className="w-5 h-5 rounded-full object-cover shrink-0" />
+            ) : (
+              <span
+                className={`w-5 h-5 rounded-full flex items-center justify-center text-[9px] font-bold shrink-0 ${
+                  assignee ? 'bg-brand-soft text-brand-ink' : 'border border-dashed border-line-strong text-ink-4'
+                }`}
+                aria-hidden
+              >
+                {assignee ? assignee.name.substring(0, 2).toUpperCase() : <User className="w-3 h-3" />}
+              </span>
+            )}
+            <select
+              value={task.assigneeId}
+              onChange={(e) => onAssignTask(task.id, e.target.value)}
+              className="text-[11px] bg-transparent text-ink-3 border-none focus:outline-none hover:text-ink cursor-pointer max-w-[110px] truncate p-0"
+              title="Reasignar tarea"
+              aria-label={`Responsable de ${task.title}`}
+            >
+              <option value="">Sin asignar</option>
+              {members.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name.split(' ')[0]}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* En escritorio aparecen al pasar el mouse o con el teclado; en táctil siempre se ven */}
+          <div className="flex items-center gap-0.5 lg:opacity-0 lg:group-hover:opacity-100 lg:focus-within:opacity-100 transition-opacity">
+            {prevStatus && (
+              <button
+                onClick={() => onUpdateTaskStatus(task.id, prevStatus)}
+                title={`Mover a ${STATUS_LABEL[prevStatus]}`}
+                aria-label={`Mover a ${STATUS_LABEL[prevStatus]}`}
+                className="w-6 h-6 rounded-md hover:bg-surface-3 flex items-center justify-center text-ink-4 hover:text-ink"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+            )}
+            {nextStatus && (
+              <button
+                onClick={() => onUpdateTaskStatus(task.id, nextStatus)}
+                title={`Mover a ${STATUS_LABEL[nextStatus]}`}
+                aria-label={`Mover a ${STATUS_LABEL[nextStatus]}`}
+                className="w-6 h-6 rounded-md hover:bg-brand-soft flex items-center justify-center text-ink-4 hover:text-brand-ink"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            )}
+            <button
+              onClick={() => openEditModal(task)}
+              title="Editar tarea"
+              aria-label="Editar tarea"
+              className="w-6 h-6 rounded-md hover:bg-surface-3 text-ink-4 hover:text-ink flex items-center justify-center"
+            >
+              <Pencil className="w-3 h-3" />
+            </button>
+            <button
+              onClick={() => onDeleteTask(task.id)}
+              title="Eliminar tarea"
+              aria-label="Eliminar tarea"
+              className="w-6 h-6 rounded-md hover:bg-danger-soft text-ink-4 hover:text-danger flex items-center justify-center"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  /* -------------------- Celda de columna (con o sin carril) -------------------- */
+  const renderCell = (status: TaskStatus, cellTasks: Task[], laneAssignee?: string) => {
+    const key = `${status}:${laneAssignee ?? '*'}`;
+    const over = dragOverColumn === key;
+    return (
+      <div
+        key={key}
+        onDragOver={(e) => {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'move';
+          if (dragOverColumn !== key) setDragOverColumn(key);
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOverColumn(null);
+        }}
+        onDrop={(e) => handleDrop(status, e, laneAssignee)}
+        className={`flex flex-col gap-2 rounded-lg p-1.5 min-h-[88px] transition-colors ${
+          over ? 'bg-brand-soft ring-2 ring-brand/40' : ''
+        } ${selectedMobileColumn === status ? 'flex' : 'hidden lg:flex'}`}
+      >
+        {cellTasks.map(renderCard)}
+        {cellTasks.length === 0 && (
+          <div className="flex-1 min-h-[72px] rounded-lg border border-dashed border-line flex items-center justify-center text-[11px] text-ink-4">
+            {draggingId ? 'Suelta la tarea aquí' : 'Sin tareas'}
+          </div>
+        )}
+        {!laneAssignee && (
+          <button
+            onClick={() => openCreateModal(status)}
+            className="flex items-center gap-1.5 px-2 py-1.5 rounded-md text-xs font-medium text-ink-4 hover:text-ink hover:bg-surface-3"
+          >
+            <Plus className="w-3.5 h-3.5" /> Añadir tarea
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  const lanes =
+    groupBy === 'persona'
+      ? [
+          ...members
+            .filter((m) => sprintTasks.some((t) => t.assigneeId === m.id))
+            .map((m) => ({ id: m.id, name: m.name, role: m.role, avatar: m.avatar })),
+          ...(sprintTasks.some((t) => !members.some((m) => m.id === t.assigneeId))
+            ? [{ id: '', name: 'Sin asignar', role: '', avatar: '' }]
+            : []),
+        ]
+      : [];
+
+  const segmented = (value: string, options: { value: string; label: string }[], onChange: (v: string) => void, label: string) => (
+    <div role="radiogroup" aria-label={label} className="inline-flex p-0.5 rounded-lg bg-surface-3">
+      {options.map((o) => (
+        <button
+          key={o.value}
+          role="radio"
+          aria-checked={value === o.value}
+          onClick={() => onChange(o.value)}
+          className={`px-2.5 h-7 rounded-md text-xs font-medium ${value === o.value ? 'bg-surface text-ink shadow-card' : 'text-ink-3 hover:text-ink'}`}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+
+  const sprintStateLabel = !currentSprint
+    ? 'Todos los sprints'
+    : currentSprint.status === 'active'
+    ? 'Sprint activo'
+    : currentSprint.status === 'completed'
+    ? 'Sprint cerrado'
+    : 'En planeación';
+
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-24 md:pb-12">
-      {/* Sprint Header & Filter Bar */}
-      <div className="bg-[#121422]/90 border border-purple-900/40 rounded-2xl p-4 sm:p-6 mb-6 shadow-xl backdrop-blur-md">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-purple-900/30">
-          <div>
-            <div className="flex items-center gap-2 mb-1">
-              <span className="text-xs font-semibold text-purple-400 uppercase tracking-wider">
-                {!currentSprint
-                  ? 'Todos los sprints'
-                  : currentSprint.status === 'active'
-                  ? 'Sprint activo'
-                  : currentSprint.status === 'completed'
-                  ? 'Sprint cerrado'
-                  : 'En planeación'}
+    <div className="pb-24 lg:pb-10">
+      {/* Encabezado del sprint */}
+      <header className="bg-surface border-b border-line px-4 lg:px-6 pt-5 pb-4">
+        <div className="flex flex-col xl:flex-row xl:items-start justify-between gap-4">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-ink-3 mb-1">
+              <span
+                className={`inline-flex items-center gap-1.5 font-semibold ${
+                  currentSprint?.status === 'active' ? 'text-success' : currentSprint?.status === 'completed' ? 'text-ink-4' : 'text-info'
+                }`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    currentSprint?.status === 'active' ? 'bg-success-solid' : currentSprint?.status === 'completed' ? 'bg-line-strong' : 'bg-info-solid'
+                  }`}
+                />
+                {sprintStateLabel}
               </span>
               {currentSprint && currentSprint.startDate !== '—' && (
                 <>
-                  <span className="text-xs text-slate-500">·</span>
-                  <span className="text-xs text-slate-400">
-                    {formatShortDate(currentSprint.startDate)} al {formatShortDate(currentSprint.endDate)}
+                  <span aria-hidden>·</span>
+                  <span className="inline-flex items-center gap-1">
+                    <CalendarRange className="w-3.5 h-3.5" />
+                    {formatShortDate(currentSprint.startDate)} – {formatShortDate(currentSprint.endDate)}
                   </span>
                   {currentSprint.status === 'active' && daysLeft !== null && (
-                    <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${daysLeft <= 2 ? 'text-rose-300 border-rose-800/50 bg-rose-950/40' : 'text-slate-300 border-slate-700/60 bg-slate-900/60'}`}>
+                    <span className={`font-semibold px-1.5 py-px rounded ${daysLeft <= 2 ? 'text-danger bg-danger-soft' : 'text-ink-2 bg-surface-3'}`}>
                       {daysLeft > 0 ? `${daysLeft} días hábiles restantes` : 'Vencido'}
                     </span>
                   )}
                 </>
               )}
             </div>
-            <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
-              {currentSprint?.name ?? 'Vista general del producto'}
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-400 mt-1 max-w-2xl">
-              {currentSprint ? `🎯 Objetivo: ${currentSprint.goal}` : 'Todas las tareas de todos los sprints.'}
+            <div className="flex items-center gap-2">
+              <h1 className="text-xl font-bold text-ink tracking-tight truncate">{currentSprint?.name ?? 'Vista general del producto'}</h1>
+              <span className="relative shrink-0 w-8 h-8 rounded-md hover:bg-surface-3 text-ink-3 hover:text-ink flex items-center justify-center">
+                <ChevronDown className="w-4 h-4" aria-hidden />
+                <select
+                  value={activeSprintId}
+                  onChange={(e) => onSelectSprint(e.target.value)}
+                  aria-label="Cambiar de sprint"
+                  title="Cambiar de sprint"
+                  className="absolute inset-0 opacity-0 cursor-pointer"
+                >
+                  {sprints.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                  <option value="all">Todas las tareas (todos los sprints)</option>
+                </select>
+              </span>
+            </div>
+            <p className="text-[13px] text-ink-3 mt-0.5 max-w-3xl line-clamp-1" title={currentSprint?.goal}>
+              {currentSprint ? `Objetivo: ${currentSprint.goal}` : 'Todas las tareas de todos los sprints.'}
             </p>
           </div>
 
-          {/* Action buttons & Sprint Switcher */}
-          <div className="flex flex-wrap items-center gap-2.5">
-            <select
-              value={activeSprintId}
-              onChange={(e) => onSelectSprint(e.target.value)}
-              className="px-3 py-2 bg-slate-900 border border-purple-900/50 rounded-xl text-xs font-medium text-slate-200 focus:outline-none focus:ring-2 focus:ring-purple-500 min-h-[44px]"
-            >
-              {sprints.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-              <option value="all">Ver todas las tareas (Todos los Sprints)</option>
-            </select>
-
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onPlanSprints && (
+              <button
+                onClick={onPlanSprints}
+                title="Repartir el backlog aprobado en sprints y asignar por rol"
+                className="inline-flex items-center gap-1.5 px-3 h-9 rounded-lg text-[13px] font-medium text-brand-ink bg-brand-soft hover:brightness-95"
+              >
+                <Sparkles className="w-4 h-4" />
+                Planificar sprints{backlogPending > 0 ? ` (${backlogPending})` : ''}
+              </button>
+            )}
             <button
               onClick={() => setIsSprintModalOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-2 bg-slate-900 border border-purple-900/50 hover:border-purple-600/60 text-slate-200 rounded-xl text-xs font-medium transition-all min-h-[44px]"
+              className="inline-flex items-center gap-1.5 px-3 h-9 rounded-lg text-[13px] font-medium text-ink-2 bg-surface border border-line hover:bg-surface-3"
             >
-              <CalendarRange className="w-4 h-4 text-purple-400" />
-              <span>Nuevo sprint</span>
+              <CalendarRange className="w-4 h-4" /> Nuevo sprint
             </button>
-
             {currentSprint && currentSprint.status !== 'completed' && !currentSprint.isBacklog && (
               <button
                 onClick={() => {
                   setCloseTarget(closeCandidates.find((s) => !s.isBacklog)?.id || closeCandidates[0]?.id || '');
                   setIsCloseSprintOpen(true);
                 }}
-                className="flex items-center gap-1.5 px-3 py-2 bg-slate-900 border border-purple-900/50 hover:border-emerald-600/60 text-slate-200 rounded-xl text-xs font-medium transition-all min-h-[44px]"
+                className="inline-flex items-center gap-1.5 px-3 h-9 rounded-lg text-[13px] font-medium text-ink-2 bg-surface border border-line hover:bg-surface-3"
               >
-                <Flag className="w-4 h-4 text-emerald-400" />
-                <span>Cerrar sprint</span>
+                <Flag className="w-4 h-4" /> Cerrar sprint
               </button>
             )}
-
             <button
               onClick={() => openCreateModal()}
-              className="flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white rounded-xl text-xs font-semibold shadow-md shadow-purple-900/40 transition-all min-h-[44px]"
+              className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-lg text-[13px] font-semibold text-on-brand bg-brand hover:bg-brand-hover"
             >
-              <Plus className="w-4 h-4" />
-              <span>Nueva Tarea</span>
+              <Plus className="w-4 h-4" /> Nueva tarea
             </button>
           </div>
         </div>
 
-        {/* Metrics Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4 text-xs">
-          <div className="bg-slate-950/50 border border-purple-900/30 rounded-xl p-3">
-            <span className="text-slate-400 block mb-0.5">Story Points Totales</span>
-            <span className="text-lg font-bold text-white font-mono tabular-nums">{totalPoints} pts</span>
-          </div>
-
-          <div className="bg-slate-950/50 border border-purple-900/30 rounded-xl p-3">
-            <span className="text-slate-400 block mb-0.5">Puntos Completados</span>
-            <span className="text-lg font-bold text-emerald-400 font-mono tabular-nums">{completedPoints} pts</span>
-          </div>
-
-          <div className="bg-slate-950/50 border border-purple-900/30 rounded-xl p-3">
-            <span className="text-slate-400 block mb-0.5">Avance del Sprint</span>
-            <div className="flex items-center gap-2">
-              <span className="text-lg font-bold text-purple-300 font-mono tabular-nums">{progressPercent}%</span>
-              <div className="flex-1 h-1.5 bg-slate-800 rounded-full overflow-hidden">
-                <div 
-                  className="h-full bg-gradient-to-r from-purple-500 to-emerald-400 rounded-full transition-all duration-500"
-                  style={{ width: `${progressPercent}%` }}
-                />
-              </div>
+        {/* Avance del sprint */}
+        <div className="mt-4 flex flex-col md:flex-row md:items-center gap-x-6 gap-y-2">
+          <div className="flex-1 max-w-xl">
+            <div className="flex items-baseline justify-between text-xs mb-1">
+              <span className="text-ink-3">
+                <span className="text-ink font-semibold tabular-nums">{completedPoints}</span> de <span className="tabular-nums">{totalPoints}</span> puntos completados
+              </span>
+              <span className="font-semibold text-ink tabular-nums">{progressPercent}%</span>
+            </div>
+            <div className="h-2 rounded-full bg-surface-3 overflow-hidden" role="progressbar" aria-valuenow={progressPercent} aria-valuemin={0} aria-valuemax={100} aria-label="Avance del sprint">
+              <div className="h-full rounded-full bg-success-solid transition-all duration-500" style={{ width: `${progressPercent}%` }} />
             </div>
           </div>
+          <dl className="hidden lg:flex items-center gap-5 text-xs">
+            {COLUMNS.map((c) => (
+              <div key={c.id} className="flex items-center gap-1.5">
+                <span className={`w-2 h-2 rounded-full ${c.dotColor}`} aria-hidden />
+                <dt className="text-ink-3">{c.short}</dt>
+                <dd className="font-semibold text-ink tabular-nums">{sprintTasks.filter((t) => t.status === c.id).length}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      </header>
 
-          <div className="bg-slate-950/50 border border-purple-900/30 rounded-xl p-3">
-            <span className="text-slate-400 block mb-0.5">{currentSprint ? 'Tareas en sprint' : 'Tareas en total'}</span>
-            <span className="text-lg font-bold text-white font-mono tabular-nums">{sprintTasks.length} tareas</span>
-          </div>
+      {/* Barra de herramientas */}
+      <div className="px-4 lg:px-6 py-3 flex flex-wrap items-center gap-3 border-b border-line bg-canvas">
+        <div className="relative w-full sm:w-64">
+          <Search className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-4 pointer-events-none" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Buscar tareas…"
+            aria-label="Buscar tareas"
+            className="w-full pl-8 pr-3 h-8 bg-surface border border-line rounded-lg text-[13px] text-ink placeholder:text-ink-4 focus:outline-none focus:ring-2 focus:ring-brand"
+          />
         </div>
 
-        {/* Search & Assignee Filter */}
-        <div className="flex flex-col sm:flex-row items-center gap-3 pt-4 mt-2">
-          <div className="relative w-full sm:w-72">
-            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Buscar tarea o tecnología..."
-              className="w-full pl-9 pr-3 py-2 bg-slate-900/80 border border-purple-900/40 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-purple-500 min-h-[40px]"
-            />
-          </div>
+        <div className="flex items-center gap-1" role="group" aria-label="Filtrar por persona">
+          {members.map((m) => {
+            const active = assigneeFilter === m.id;
+            return (
+              <button
+                key={m.id}
+                onClick={() => setAssigneeFilter(active ? 'all' : m.id)}
+                aria-pressed={active}
+                aria-label={`Ver solo las tareas de ${m.name}`}
+                title={active ? `Quitar filtro: ${m.name}` : `Ver solo las tareas de ${m.name}`}
+                className={`rounded-full transition-all ${active ? 'ring-2 ring-brand ring-offset-2 ring-offset-canvas' : 'opacity-80 hover:opacity-100'}`}
+              >
+                {m.avatar ? (
+                  <img src={m.avatar} alt="" referrerPolicy="no-referrer" className="w-7 h-7 rounded-full object-cover border-2 border-surface" />
+                ) : (
+                  <span className="w-7 h-7 rounded-full bg-brand-soft text-brand-ink border-2 border-surface flex items-center justify-center text-[10px] font-bold">
+                    {m.name.substring(0, 2).toUpperCase()}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+          {assigneeFilter !== 'all' && (
+            <button onClick={() => setAssigneeFilter('all')} className="ml-1 text-xs text-ink-3 hover:text-ink underline underline-offset-2">
+              Quitar filtro
+            </button>
+          )}
+        </div>
 
-          <div className="w-full sm:w-auto flex items-center gap-2">
-            <Filter className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <select
-              value={assigneeFilter}
-              onChange={(e) => setAssigneeFilter(e.target.value)}
-              className="w-full sm:w-auto px-3 py-2 bg-slate-900/80 border border-purple-900/40 rounded-xl text-xs text-slate-200 focus:outline-none focus:ring-1 focus:ring-purple-500 min-h-[40px]"
-            >
-              <option value="all">Todos los desarrolladores</option>
-              {members.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name} ({m.role.split('&')[0]})
-                </option>
-              ))}
-            </select>
-          </div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 sm:ml-auto">
+          <span className="hidden md:inline text-xs text-ink-4">Agrupar</span>
+          {segmented(
+            groupBy,
+            [
+              { value: 'ninguno', label: 'Columnas' },
+              { value: 'persona', label: 'Por persona' },
+            ],
+            (v) => setGroupBy(v as GroupBy),
+            'Agrupar tareas'
+          )}
+          <span className="hidden md:inline text-xs text-ink-4">Vista</span>
+          {segmented(
+            density,
+            [
+              { value: 'compacta', label: 'Compacta' },
+              { value: 'normal', label: 'Normal' },
+              { value: 'detallada', label: 'Detallada' },
+            ],
+            (v) => setDensity(v as Density),
+            'Densidad de las tarjetas'
+          )}
         </div>
       </div>
 
-      {/* Mobile Column Segmented Control (Tabs) */}
-      <div className="lg:hidden mb-4 overflow-x-auto pb-1">
-        <div className="flex items-center gap-1.5 p-1 bg-slate-900/90 border border-purple-900/30 rounded-xl w-max">
+      {/* Pestañas de columnas en móvil */}
+      <div className="lg:hidden px-4 pt-3 overflow-x-auto">
+        <div className="flex items-center gap-1 p-0.5 bg-surface-3 rounded-lg w-max">
           {COLUMNS.map((col) => {
             const count = sprintTasks.filter((t) => t.status === col.id).length;
             const isActive = selectedMobileColumn === col.id;
@@ -391,242 +698,168 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
               <button
                 key={col.id}
                 onClick={() => setSelectedMobileColumn(col.id)}
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap min-h-[44px] ${
-                  isActive
-                    ? 'bg-purple-600 text-white shadow-sm'
-                    : 'text-slate-400 hover:text-white'
+                className={`flex items-center gap-1.5 px-3 min-h-[40px] rounded-md text-xs font-medium whitespace-nowrap ${
+                  isActive ? 'bg-surface text-ink shadow-card' : 'text-ink-3'
                 }`}
               >
-                <span>{col.label}</span>
-                <span className="font-mono tabular-nums px-1.5 py-0.2 text-[10px] bg-black/30 rounded-full">
-                  {count}
-                </span>
+                <span className={`w-2 h-2 rounded-full ${col.dotColor}`} aria-hidden />
+                {col.label}
+                <span className="tabular-nums text-ink-4">{count}</span>
               </button>
             );
           })}
         </div>
       </div>
 
-      {/* Kanban Columns Grid (Desktop: 4 columns, Mobile: Active Tab) */}
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
-        {COLUMNS.map((column) => {
-          const colTasks = sprintTasks.filter((t) => t.status === column.id);
-          const colStoryPoints = colTasks.reduce((acc, t) => acc + (t.storyPoints || 0), 0);
-
-          return (
-            <div
-              key={column.id}
-              onDragOver={(e) => {
-                e.preventDefault();
-                e.dataTransfer.dropEffect = 'move';
-                if (dragOverColumn !== column.id) setDragOverColumn(column.id);
-              }}
-              onDragLeave={(e) => {
-                if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOverColumn(null);
-              }}
-              onDrop={(e) => handleDrop(column.id, e)}
-              className={`flex flex-col bg-[#111320]/80 border rounded-2xl p-3.5 min-h-[450px] transition-colors ${
-                dragOverColumn === column.id ? 'border-purple-500/80 bg-purple-950/30' : 'border-purple-900/30'
-              } ${selectedMobileColumn === column.id ? 'block' : 'hidden lg:flex'}`}
-            >
-              {/* Column Header */}
-              <div className="flex items-center justify-between pb-3 mb-3 border-b border-purple-900/20">
-                <div className="flex items-center gap-2">
-                  <div className={`w-2.5 h-2.5 rounded-full ${column.dotColor}`} />
-                  <h3 className="text-xs font-bold text-white uppercase tracking-wider">
-                    {column.label}
-                  </h3>
+      {/* Tablero */}
+      <div className="px-4 lg:px-6 pt-4 overflow-x-auto">
+        <div className="lg:grid lg:grid-cols-[repeat(4,minmax(260px,1fr))] lg:gap-3 lg:min-w-[1080px]">
+          {/* Encabezados de columna */}
+          {COLUMNS.map((column) => {
+            const colTasks = sprintTasks.filter((t) => t.status === column.id);
+            const points = colTasks.reduce((acc, t) => acc + (t.storyPoints || 0), 0);
+            const limit = wipLimits[column.id];
+            const overLimit = Boolean(limit && colTasks.length > limit);
+            return (
+              <div
+                key={column.id}
+                className={`${selectedMobileColumn === column.id ? 'flex' : 'hidden lg:flex'} items-center justify-between gap-2 px-3 py-2 mb-2 lg:mb-0 rounded-lg bg-surface border-t-[3px] border-x border-b border-line ${
+                  overLimit ? '!border-t-danger-solid' : column.topBorder
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <h3 className="text-[13px] font-semibold text-ink truncate">{column.label}</h3>
+                  <span className="text-xs font-medium text-ink-3 tabular-nums bg-surface-3 rounded-full px-2" aria-label={`${colTasks.length} tareas`}>
+                    {colTasks.length}
+                    {limit ? <span className="text-ink-3">/{limit}</span> : null}
+                  </span>
+                  {overLimit && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-danger" title="Hay más tareas que el límite de trabajo en curso: terminad antes de empezar otras.">
+                      <AlertCircle className="w-3.5 h-3.5" /> WIP
+                    </span>
+                  )}
                 </div>
-                <div className="text-[11px] text-slate-400 font-mono tabular-nums flex items-center gap-1">
-                  <span>{colTasks.length} tareas</span>
-                  <span>·</span>
-                  <span className="text-purple-300">{colStoryPoints} pts</span>
-                </div>
-              </div>
-
-              {/* Task Cards List */}
-              <div className="flex-1 space-y-3 overflow-y-auto">
-                {colTasks.length === 0 ? (
-                  <div className="h-40 border border-dashed border-purple-900/30 rounded-xl flex flex-col items-center justify-center p-4 text-center">
-                    <p className="text-xs text-slate-500">
-                      {draggingId ? 'Suelta la tarea aquí' : 'No hay tareas en esta columna'}
-                    </p>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-[11px] text-ink-4 tabular-nums">{points} pts</span>
+                  {onChangeWipLimit && editingWip !== column.id && (
                     <button
-                      onClick={() => openCreateModal(column.id)}
-                      className="mt-2 text-xs text-purple-400 hover:text-purple-300 font-medium"
+                      onClick={() => {
+                        setEditingWip(column.id);
+                        setWipDraft(limit ? String(limit) : '');
+                      }}
+                      title="Límite de trabajo en curso (WIP)"
+                      aria-label={`Límite WIP de ${column.label}`}
+                      className="text-[11px] text-ink-4 hover:text-ink px-1 rounded hover:bg-surface-3"
                     >
-                      + Añadir tarea
+                      {limit ? `máx. ${limit}` : 'Límite'}
                     </button>
-                  </div>
-                ) : (
-                  colTasks.map((task) => {
-                    const assignee = members.find((m) => m.id === task.assigneeId);
-                    const prevStatus = getPrevStatus(task.status);
-                    const nextStatus = getNextStatus(task.status);
-
-                    return (
-                      <div
-                        key={task.id}
-                        draggable
-                        onDragStart={(e) => {
-                          e.dataTransfer.setData('text/plain', task.id);
-                          e.dataTransfer.effectAllowed = 'move';
-                          setDraggingId(task.id);
-                        }}
-                        onDragEnd={() => {
-                          setDraggingId(null);
-                          setDragOverColumn(null);
-                        }}
-                        className={`bg-[#17192a] border border-purple-900/40 hover:border-purple-600/60 rounded-xl p-3.5 shadow-md transition-all group relative cursor-grab active:cursor-grabbing ${
-                          draggingId === task.id ? 'opacity-40' : ''
-                        }`}
-                      >
-                        {/* Header: Priority and Story Points */}
-                        <div className="flex items-center justify-between gap-2 mb-2">
-                          <span
-                            className={`text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded border ${getPriorityStyle(
-                              task.priority
-                            )}`}
-                          >
-                            {task.priority}
-                          </span>
-
-                          <div className="flex items-center gap-1">
-                            <span className="text-[11px] font-mono tabular-nums font-semibold text-purple-300 bg-purple-950/60 border border-purple-800/40 px-2 py-0.5 rounded">
-                              {task.storyPoints} pts
-                            </span>
-                            <GripVertical className="w-3.5 h-3.5 text-slate-600 hidden lg:block" aria-hidden />
-                          </div>
-                        </div>
-
-                        {/* Title & Description */}
-                        <button
-                          type="button"
-                          onClick={() => openEditModal(task)}
-                          className="block w-full text-left text-xs sm:text-sm font-semibold text-white leading-snug mb-1.5 hover:text-purple-200 transition-colors"
-                          title="Editar tarea"
-                        >
-                          {task.title}
-                        </button>
-                        <p className="text-xs text-slate-400 line-clamp-2 leading-relaxed mb-3">
-                          {task.description}
-                        </p>
-
-                        {/* Tags */}
-                        {task.tags && task.tags.length > 0 && (
-                          <div className="flex flex-wrap items-center gap-1.5 mb-3">
-                            {task.tags.map((tag) => (
-                              <span
-                                key={tag}
-                                className="text-[10px] text-slate-300 bg-slate-900/90 border border-purple-900/30 px-2 py-0.5 rounded"
-                              >
-                                {tag}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-
-                        {/* Footer: Assignee & Move Buttons */}
-                        <div className="flex items-center justify-between pt-2.5 border-t border-purple-900/30">
-                          {/* Assignee selector/avatar */}
-                          <div className="flex items-center gap-2">
-                            {assignee?.avatar ? (
-                              <img
-                                src={assignee.avatar}
-                                alt={assignee.name}
-                                referrerPolicy="no-referrer"
-                                className="w-6 h-6 rounded-full object-cover border border-purple-500/40"
-                              />
-                            ) : (
-                              <div className="w-6 h-6 rounded-full bg-purple-900/80 border border-purple-600/40 flex items-center justify-center text-[10px] text-purple-200 font-bold">
-                                {assignee?.name.substring(0, 2).toUpperCase() || 'SP'}
-                              </div>
-                            )}
-                            <select
-                              value={task.assigneeId}
-                              onChange={(e) => onAssignTask(task.id, e.target.value)}
-                              className="text-[11px] bg-transparent text-slate-300 border-none focus:outline-none hover:text-white cursor-pointer max-w-[100px] truncate"
-                              title="Reasignar tarea"
-                            >
-                              {members.map((m) => (
-                                <option key={m.id} value={m.id} className="bg-slate-900 text-white">
-                                  {m.name.split(' ')[0]}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-
-                          {/* Quick Move Workflow Buttons */}
-                          <div className="flex items-center gap-1">
-                            {prevStatus && (
-                              <button
-                                onClick={() => onUpdateTaskStatus(task.id, prevStatus)}
-                                title={`Mover a ${STATUS_LABEL[prevStatus]}`}
-                                aria-label={`Mover a ${STATUS_LABEL[prevStatus]}`}
-                                className="w-7 h-7 rounded-lg bg-slate-900 hover:bg-slate-800 border border-purple-900/40 flex items-center justify-center text-slate-400 hover:text-white transition-colors"
-                              >
-                                <ChevronLeft className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-
-                            {nextStatus && (
-                              <button
-                                onClick={() => onUpdateTaskStatus(task.id, nextStatus)}
-                                title={`Mover a ${STATUS_LABEL[nextStatus]}`}
-                                aria-label={`Mover a ${STATUS_LABEL[nextStatus]}`}
-                                className="w-7 h-7 rounded-lg bg-purple-900/50 hover:bg-purple-600 border border-purple-700/50 flex items-center justify-center text-purple-200 hover:text-white transition-colors"
-                              >
-                                <ChevronRight className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-
-                            <button
-                              onClick={() => openEditModal(task)}
-                              title="Editar tarea"
-                              aria-label="Editar tarea"
-                              className="w-7 h-7 rounded-lg hover:bg-slate-800 text-slate-500 hover:text-purple-300 flex items-center justify-center transition-colors"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-
-                            <button
-                              onClick={() => onDeleteTask(task.id)}
-                              title="Eliminar tarea"
-                              aria-label="Eliminar tarea"
-                              className="w-7 h-7 rounded-lg hover:bg-rose-950/60 text-slate-500 hover:text-rose-400 flex items-center justify-center transition-colors text-xs ml-1"
-                            >
-                              <X className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
+                  )}
+                  {onChangeWipLimit && editingWip === column.id && (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        onChangeWipLimit(column.id, Math.max(0, Math.min(99, Number(wipDraft) || 0)));
+                        setEditingWip(null);
+                      }}
+                      className="flex items-center gap-1"
+                    >
+                      <input
+                        autoFocus
+                        type="number"
+                        min={0}
+                        max={99}
+                        value={wipDraft}
+                        onChange={(e) => setWipDraft(e.target.value)}
+                        onKeyDown={(e) => e.key === 'Escape' && setEditingWip(null)}
+                        placeholder="0"
+                        aria-label={`Límite WIP de ${column.label} (0 = sin límite)`}
+                        className="w-12 h-6 px-1.5 text-xs bg-surface border border-line rounded text-ink"
+                      />
+                      <button type="submit" aria-label="Guardar límite WIP" className="text-[11px] font-semibold text-brand-ink">
+                        OK
+                      </button>
+                    </form>
+                  )}
+                </div>
               </div>
-            </div>
-          );
-        })}
+            );
+          })}
+
+          {/* Sin carriles: una celda por columna */}
+          {groupBy === 'ninguno' &&
+            COLUMNS.map((column) => (
+              <div key={column.id} className="lg:bg-surface-2 lg:rounded-lg lg:mt-1">
+                {renderCell(column.id, sprintTasks.filter((t) => t.status === column.id))}
+              </div>
+            ))}
+
+          {/* Carriles por persona */}
+          {groupBy === 'persona' &&
+            lanes.map((lane) => {
+              const laneTasks = sprintTasks.filter((t) => (lane.id ? t.assigneeId === lane.id : !members.some((m) => m.id === t.assigneeId)));
+              const collapsedLane = collapsedLanes.includes(lane.id);
+              const lanePoints = laneTasks.reduce((a, t) => a + t.storyPoints, 0);
+              return (
+                <React.Fragment key={lane.id || 'sin'}>
+                  <button
+                    onClick={() =>
+                      setCollapsedLanes((c) => (c.includes(lane.id) ? c.filter((x) => x !== lane.id) : [...c, lane.id]))
+                    }
+                    aria-expanded={!collapsedLane}
+                    className="lg:col-span-4 w-full flex items-center gap-2 mt-4 mb-1 px-1 text-left group/lane"
+                  >
+                    <ChevronRight className={`w-4 h-4 text-ink-4 transition-transform ${collapsedLane ? '' : 'rotate-90'}`} />
+                    {lane.avatar ? (
+                      <img src={lane.avatar} alt="" referrerPolicy="no-referrer" className="w-6 h-6 rounded-full object-cover" />
+                    ) : (
+                      <span className="w-6 h-6 rounded-full bg-surface-3 text-ink-3 flex items-center justify-center text-[10px] font-bold">
+                        {lane.id ? lane.name.substring(0, 2).toUpperCase() : <User className="w-3.5 h-3.5" />}
+                      </span>
+                    )}
+                    <span className="text-[13px] font-semibold text-ink">{lane.name}</span>
+                    {lane.role && <span className="text-xs text-ink-4 truncate">{lane.role}</span>}
+                    <span className="text-xs text-ink-4 tabular-nums ml-1">
+                      · {laneTasks.length} tareas · {lanePoints} pts
+                    </span>
+                    <span className="flex-1 h-px bg-line ml-2" aria-hidden />
+                  </button>
+                  {!collapsedLane &&
+                    COLUMNS.map((column) => (
+                      <div key={column.id} className="lg:bg-surface-2 lg:rounded-lg">
+                        {renderCell(
+                          column.id,
+                          laneTasks.filter((t) => t.status === column.id),
+                          lane.id
+                        )}
+                      </div>
+                    ))}
+                </React.Fragment>
+              );
+            })}
+          {groupBy === 'persona' && lanes.length === 0 && (
+            <p className="lg:col-span-4 text-center text-[13px] text-ink-4 py-10">No hay tareas con estos filtros.</p>
+          )}
+        </div>
       </div>
 
       {/* Modal: Crear Nueva Tarea */}
       {isCreateModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
           onMouseDown={(e) => e.target === e.currentTarget && closeTaskModal()}
         >
-          <div role="dialog" aria-modal="true" className="bg-[#121422] border border-purple-800/50 rounded-2xl p-6 w-full max-w-lg shadow-2xl max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-4 border-b border-purple-900/30 mb-4">
+          <div role="dialog" aria-modal="true" className="bg-surface border border-brand-line rounded-xl p-6 w-full max-w-lg shadow-pop max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between pb-4 border-b border-line mb-4">
               <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-purple-900/40 border border-purple-600/40 flex items-center justify-center text-purple-300">
+                <div className="w-8 h-8 rounded-lg bg-brand-soft border border-brand flex items-center justify-center text-brand-ink">
                   <Plus className="w-4 h-4" />
                 </div>
-                <h3 className="text-base font-bold text-white">{editingTask ? 'Editar tarea' : 'Nueva tarea'}</h3>
+                <h3 className="text-base font-bold text-ink">{editingTask ? 'Editar tarea' : 'Nueva tarea'}</h3>
               </div>
               <button
                 onClick={closeTaskModal}
                 aria-label="Cerrar"
-                className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition-colors"
+                className="text-ink-3 hover:text-ink p-1 rounded-lg hover:bg-surface-3 transition-colors"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -634,7 +867,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
 
             <form onSubmit={handleCreateSubmit} className="space-y-4">
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
+                <label className="block text-xs font-medium text-ink-2 mb-1">
                   Título de la tarea *
                 </label>
                 <input
@@ -643,32 +876,89 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                   value={newTitle}
                   onChange={(e) => setNewTitle(e.target.value)}
                   placeholder="Ej: Conectar pasarela Stripe y webhooks"
-                  className="w-full px-3.5 py-2.5 bg-slate-900 border border-purple-900/40 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-purple-500 min-h-[40px]"
+                  className="w-full px-3.5 py-2.5 bg-surface-2 border border-line rounded-xl text-xs text-ink placeholder:text-ink-4 focus:outline-none focus:ring-1 focus:ring-brand min-h-[40px]"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Descripción o Criterios de Aceptación
+                <label className="block text-xs font-medium text-ink-2 mb-1">
+                  Historia de usuario o descripción
                 </label>
                 <textarea
                   rows={3}
                   value={newDesc}
                   onChange={(e) => setNewDesc(e.target.value)}
-                  placeholder="Detalla lo que debe validar el desarrollador..."
-                  className="w-full px-3.5 py-2 bg-slate-900 border border-purple-900/40 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-purple-500"
+                  placeholder="Como <rol>, quiero <acción> para <beneficio>."
+                  className="w-full px-3.5 py-2 bg-surface-2 border border-line rounded-xl text-xs text-ink placeholder:text-ink-4 focus:outline-none focus:ring-1 focus:ring-brand"
                 />
               </div>
 
+              <div>
+                <label htmlFor="task-criteria" className="block text-xs font-medium text-ink-2 mb-1">
+                  Criterios de aceptación (uno por línea)
+                </label>
+                <textarea
+                  id="task-criteria"
+                  rows={3}
+                  value={newCriteria}
+                  onChange={(e) => setNewCriteria(e.target.value)}
+                  placeholder="Dado ..., cuando ..., entonces ..."
+                  className="w-full px-3.5 py-2 bg-surface-2 border border-line rounded-xl text-xs text-ink placeholder:text-ink-4 focus:outline-none focus:ring-1 focus:ring-brand"
+                />
+              </div>
+
+              <fieldset>
+                <legend className="block text-xs font-medium text-ink-2 mb-1">Definición de Listo</legend>
+                <ul className="space-y-1.5">
+                  {newDoD.map((item, i) => (
+                    <li key={i} className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={item.done}
+                        onChange={(e) => setNewDoD((list) => list.map((d, j) => (j === i ? { ...d, done: e.target.checked } : d)))}
+                        aria-label={`Cumplido: ${item.text || 'condición'}`}
+                        className="accent-success-solid w-4 h-4"
+                      />
+                      <input
+                        value={item.text}
+                        onChange={(e) => setNewDoD((list) => list.map((d, j) => (j === i ? { ...d, text: e.target.value } : d)))}
+                        aria-label="Condición"
+                        maxLength={300}
+                        className={`flex-1 px-2.5 py-1.5 bg-surface-2 border border-line rounded-lg text-xs ${
+                          item.done ? 'text-ink-4 line-through' : 'text-ink'
+                        }`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setNewDoD((list) => list.filter((_, j) => j !== i))}
+                        aria-label="Quitar condición"
+                        className="text-ink-4 hover:text-danger"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                {newDoD.length < 12 && (
+                  <button
+                    type="button"
+                    onClick={() => setNewDoD((list) => [...list, { text: '', done: false }])}
+                    className="mt-1.5 text-[11px] text-brand-ink hover:text-ink"
+                  >
+                    + Añadir condición
+                  </button>
+                )}
+              </fieldset>
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-ink-2 mb-1">
                     Story Points (Fibonacci)
                   </label>
                   <select
                     value={newPoints}
                     onChange={(e) => setNewPoints(Number(e.target.value))}
-                    className="w-full px-3 py-2 bg-slate-900 border border-purple-900/40 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-purple-500 min-h-[40px]"
+                    className="w-full px-3 py-2 bg-surface-2 border border-line rounded-xl text-xs text-ink focus:outline-none focus:ring-1 focus:ring-brand min-h-[40px]"
                   >
                     <option value={1}>1 pt (Trivial)</option>
                     <option value={2}>2 pts (Pequeña)</option>
@@ -680,13 +970,13 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-ink-2 mb-1">
                     Prioridad
                   </label>
                   <select
                     value={newPriority}
                     onChange={(e) => setNewPriority(e.target.value as TaskPriority)}
-                    className="w-full px-3 py-2 bg-slate-900 border border-purple-900/40 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-purple-500 min-h-[40px]"
+                    className="w-full px-3 py-2 bg-surface-2 border border-line rounded-xl text-xs text-ink focus:outline-none focus:ring-1 focus:ring-brand min-h-[40px]"
                   >
                     <option value="baja">Baja</option>
                     <option value="media">Media</option>
@@ -698,13 +988,13 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-ink-2 mb-1">
                     Asignar a
                   </label>
                   <select
                     value={newAssignee}
                     onChange={(e) => setNewAssignee(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-900 border border-purple-900/40 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-purple-500 min-h-[40px]"
+                    className="w-full px-3 py-2 bg-surface-2 border border-line rounded-xl text-xs text-ink focus:outline-none focus:ring-1 focus:ring-brand min-h-[40px]"
                   >
                     {members.map((m) => (
                       <option key={m.id} value={m.id}>
@@ -715,13 +1005,13 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-ink-2 mb-1">
                     Estado Inicial
                   </label>
                   <select
                     value={newStatus}
                     onChange={(e) => setNewStatus(e.target.value as TaskStatus)}
-                    className="w-full px-3 py-2 bg-slate-900 border border-purple-900/40 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-purple-500 min-h-[40px]"
+                    className="w-full px-3 py-2 bg-surface-2 border border-line rounded-xl text-xs text-ink focus:outline-none focus:ring-1 focus:ring-brand min-h-[40px]"
                   >
                     <option value="backlog">Por Hacer / Backlog</option>
                     <option value="in_progress">En Progreso</option>
@@ -732,11 +1022,11 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Sprint</label>
+                <label className="block text-xs font-medium text-ink-2 mb-1">Sprint</label>
                 <select
                   value={newSprintId}
                   onChange={(e) => setNewSprintId(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-900 border border-purple-900/40 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-purple-500 min-h-[40px]"
+                  className="w-full px-3 py-2 bg-surface-2 border border-line rounded-xl text-xs text-ink focus:outline-none focus:ring-1 focus:ring-brand min-h-[40px]"
                 >
                   {sprints.map((s) => (
                     <option key={s.id} value={s.id}>
@@ -748,7 +1038,26 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
+                <label htmlFor="task-area" className="block text-xs font-medium text-ink-2 mb-1">
+                  Área técnica (decide el rol al planificar)
+                </label>
+                <select
+                  id="task-area"
+                  value={newArea}
+                  onChange={(e) => setNewArea(e.target.value as Area | '')}
+                  className="w-full px-3 py-2 bg-surface-2 border border-line rounded-xl text-xs text-ink focus:outline-none focus:ring-1 focus:ring-brand min-h-[40px]"
+                >
+                  <option value="">Sin área</option>
+                  {AREAS.map((a) => (
+                    <option key={a} value={a}>
+                      {a}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-ink-2 mb-1">
                   Etiquetas / Tecnologías (separadas por coma)
                 </label>
                 <input
@@ -756,24 +1065,24 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                   value={newTags}
                   onChange={(e) => setNewTags(e.target.value)}
                   placeholder="Backend, Stripe, Node.js"
-                  className="w-full px-3.5 py-2 bg-slate-900 border border-purple-900/40 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-purple-500"
+                  className="w-full px-3.5 py-2 bg-surface-2 border border-line rounded-xl text-xs text-ink placeholder:text-ink-4 focus:outline-none focus:ring-1 focus:ring-brand"
                 />
               </div>
 
-              <div className="flex items-center justify-end gap-3 pt-3 border-t border-purple-900/30">
+              <div className="flex items-center justify-end gap-3 pt-3 border-t border-line">
                 {editingTask && (
-                  <span className="mr-auto text-[11px] text-slate-500">Creada el {formatShortDate(editingTask.createdAt)}</span>
+                  <span className="mr-auto text-[11px] text-ink-4">Creada el {formatShortDate(editingTask.createdAt)}</span>
                 )}
                 <button
                   type="button"
                   onClick={closeTaskModal}
-                  className="px-4 py-2 text-xs text-slate-400 hover:text-white transition-colors"
+                  className="px-4 py-2 text-xs text-ink-3 hover:text-ink transition-colors"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2.5 text-xs font-semibold text-white bg-purple-600 hover:bg-purple-500 rounded-xl transition-all shadow-md shadow-purple-900/40 min-h-[40px]"
+                  className="px-5 py-2.5 text-xs font-semibold text-on-brand bg-brand hover:bg-brand-hover rounded-xl transition-all shadow-card min-h-[40px]"
                 >
                   {editingTask ? 'Guardar cambios' : 'Crear tarea'}
                 </button>
@@ -785,63 +1094,63 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
       {/* Modal: Nuevo sprint */}
       {isSprintModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
           onMouseDown={(e) => e.target === e.currentTarget && setIsSprintModalOpen(false)}
         >
           <form
             role="dialog"
             aria-modal="true"
             onSubmit={handleSprintSubmit}
-            className="bg-[#121422] border border-purple-800/50 rounded-2xl p-6 w-full max-w-md shadow-2xl space-y-4"
+            className="bg-surface border border-brand-line rounded-xl p-6 w-full max-w-md shadow-pop space-y-4"
           >
-            <h3 className="text-base font-bold text-white">Nuevo sprint</h3>
+            <h3 className="text-base font-bold text-ink">Nuevo sprint</h3>
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">Nombre *</label>
+              <label className="block text-xs font-medium text-ink-2 mb-1">Nombre *</label>
               <input
                 required
                 value={sprintName}
                 onChange={(e) => setSprintName(e.target.value)}
                 placeholder={`Sprint ${sprints.filter((s) => !s.isBacklog).length + 1}`}
-                className="w-full px-3.5 py-2.5 bg-slate-900 border border-purple-900/40 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-purple-500"
+                className="w-full px-3.5 py-2.5 bg-surface-2 border border-line rounded-xl text-xs text-ink placeholder:text-ink-4 focus:outline-none focus:ring-1 focus:ring-brand"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">Objetivo</label>
+              <label className="block text-xs font-medium text-ink-2 mb-1">Objetivo</label>
               <textarea
                 rows={2}
                 value={sprintGoal}
                 onChange={(e) => setSprintGoal(e.target.value)}
-                className="w-full px-3.5 py-2 bg-slate-900 border border-purple-900/40 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-purple-500"
+                className="w-full px-3.5 py-2 bg-surface-2 border border-line rounded-xl text-xs text-ink focus:outline-none focus:ring-1 focus:ring-brand"
               />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Inicio</label>
+                <label className="block text-xs font-medium text-ink-2 mb-1">Inicio</label>
                 <input
                   type="date"
                   required
                   value={sprintStart}
                   onChange={(e) => setSprintStart(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-900 border border-purple-900/40 rounded-xl text-xs text-white [color-scheme:dark]"
+                  className="w-full px-3 py-2 bg-surface-2 border border-line rounded-xl text-xs text-ink"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Fin</label>
+                <label className="block text-xs font-medium text-ink-2 mb-1">Fin</label>
                 <input
                   type="date"
                   required
                   min={sprintStart}
                   value={sprintEnd}
                   onChange={(e) => setSprintEnd(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-900 border border-purple-900/40 rounded-xl text-xs text-white [color-scheme:dark]"
+                  className="w-full px-3 py-2 bg-surface-2 border border-line rounded-xl text-xs text-ink"
                 />
               </div>
             </div>
             <div className="flex justify-end gap-3 pt-2">
-              <button type="button" onClick={() => setIsSprintModalOpen(false)} className="px-4 py-2 text-xs text-slate-400 hover:text-white">
+              <button type="button" onClick={() => setIsSprintModalOpen(false)} className="px-4 py-2 text-xs text-ink-3 hover:text-ink">
                 Cancelar
               </button>
-              <button type="submit" className="px-5 py-2.5 text-xs font-semibold text-white bg-purple-600 hover:bg-purple-500 rounded-xl">
+              <button type="submit" className="px-5 py-2.5 text-xs font-semibold text-on-brand bg-brand hover:bg-brand-hover rounded-xl">
                 Crear sprint
               </button>
             </div>
@@ -852,19 +1161,19 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
       {/* Modal: Cerrar sprint */}
       {isCloseSprintOpen && currentSprint && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
           onMouseDown={(e) => e.target === e.currentTarget && setIsCloseSprintOpen(false)}
         >
-          <div role="dialog" aria-modal="true" className="bg-[#121422] border border-purple-800/50 rounded-2xl p-6 w-full max-w-md shadow-2xl space-y-4">
-            <h3 className="text-base font-bold text-white">Cerrar {currentSprint.name}</h3>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Se completaron <strong className="text-emerald-300">{completedPoints} de {totalPoints} puntos</strong>.{' '}
+          <div role="dialog" aria-modal="true" className="bg-surface border border-brand-line rounded-xl p-6 w-full max-w-md shadow-pop space-y-4">
+            <h3 className="text-base font-bold text-ink">Cerrar {currentSprint.name}</h3>
+            <p className="text-xs text-ink-3 leading-relaxed">
+              Se completaron <strong className="text-success">{completedPoints} de {totalPoints} puntos</strong>.{' '}
               {sprintTasks.filter((t) => t.status !== 'done').length} tareas siguen abiertas: elige a dónde moverlas.
             </p>
             <select
               value={closeTarget}
               onChange={(e) => setCloseTarget(e.target.value)}
-              className="w-full px-3 py-2 bg-slate-900 border border-purple-900/40 rounded-xl text-xs text-white"
+              className="w-full px-3 py-2 bg-surface-2 border border-line rounded-xl text-xs text-ink"
             >
               {closeCandidates.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -873,7 +1182,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
               ))}
             </select>
             <div className="flex justify-end gap-3 pt-2">
-              <button onClick={() => setIsCloseSprintOpen(false)} className="px-4 py-2 text-xs text-slate-400 hover:text-white">
+              <button onClick={() => setIsCloseSprintOpen(false)} className="px-4 py-2 text-xs text-ink-3 hover:text-ink">
                 Cancelar
               </button>
               <button
@@ -882,7 +1191,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                   onCompleteSprint(currentSprint.id, closeTarget);
                   setIsCloseSprintOpen(false);
                 }}
-                className="px-5 py-2.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 rounded-xl"
+                className="px-5 py-2.5 text-xs font-semibold text-on-brand bg-success-solid hover:bg-success-solid rounded-xl"
               >
                 Cerrar sprint
               </button>

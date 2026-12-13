@@ -1,4 +1,7 @@
 import { ExtractionResult, ExtractedRequirement } from '../types';
+import { defaultDefinitionOfDone } from './planning';
+
+type Template = Omit<ExtractedRequirement, 'definitionOfDone'>;
 
 /**
  * Plantillas de respaldo para cuando el servidor no tiene GEMINI_API_KEY.
@@ -9,7 +12,7 @@ export function extractRequirementsLocally(transcript: string): ExtractionResult
 
   let projectTitle = 'Módulo Ágil de Facturación & Cumplimiento';
   let techStack = ['PostgreSQL', 'Node.js / TypeScript', 'PDFKit', 'XML Signer'];
-  let requirements: ExtractedRequirement[] = [
+  let requirements: Template[] = [
     {
       id: 'req-1',
       title: 'Emisión de Factura Electrónica en PDF y XML',
@@ -20,8 +23,8 @@ export function extractRequirementsLocally(transcript: string): ExtractionResult
         'Se envía una copia al correo electrónico registrado del cliente.',
       ],
       suggestedPoints: 5,
-      suggestedRole: 'Backend & Cloud',
-      suggestedTech: ['Node.js', 'PDFKit', 'Nodemailer'],
+      area: 'Backend',
+      tags: ['Node.js', 'PDFKit', 'Nodemailer'],
     },
     {
       id: 'req-2',
@@ -32,8 +35,8 @@ export function extractRequirementsLocally(transcript: string): ExtractionResult
         'Se desglosa subtotal, valor de impuestos y total final con redondeo exacto.',
       ],
       suggestedPoints: 3,
-      suggestedRole: 'Fullstack',
-      suggestedTech: ['TypeScript', 'Jest'],
+      area: 'Backend',
+      tags: ['TypeScript', 'Jest'],
     },
     {
       id: 'req-3',
@@ -44,8 +47,8 @@ export function extractRequirementsLocally(transcript: string): ExtractionResult
         'Dispone de paginación y búsqueda por número consecutivo.',
       ],
       suggestedPoints: 3,
-      suggestedRole: 'Frontend & UI',
-      suggestedTech: ['React', 'Tailwind CSS'],
+      area: 'Frontend',
+      tags: ['React', 'Tailwind CSS'],
     },
   ];
 
@@ -62,8 +65,8 @@ export function extractRequirementsLocally(transcript: string): ExtractionResult
           'Si el producto sufre modificación en el panel admin, se invalida la clave correspondiente en Redis.',
         ],
         suggestedPoints: 5,
-        suggestedRole: 'Backend & DevOps',
-        suggestedTech: ['Redis', 'Go', 'Docker'],
+        area: 'Backend',
+        tags: ['Redis', 'Go', 'Docker'],
       },
       {
         id: 'req-2',
@@ -74,8 +77,8 @@ export function extractRequirementsLocally(transcript: string): ExtractionResult
           'El estado del asset se actualiza vía websocket al terminar la compresión.',
         ],
         suggestedPoints: 5,
-        suggestedRole: 'Backend',
-        suggestedTech: ['BullMQ', 'Sharp', 'S3'],
+        area: 'Backend',
+        tags: ['BullMQ', 'Sharp', 'S3'],
       },
     ];
   } else if (lower.includes('onboarding') || lower.includes('google') || lower.includes('calendario')) {
@@ -91,8 +94,8 @@ export function extractRequirementsLocally(transcript: string): ExtractionResult
           'Si el usuario es externo, se crea en estado Viewer a la espera de autorización.',
         ],
         suggestedPoints: 3,
-        suggestedRole: 'Security & Auth',
-        suggestedTech: ['OAuth 2.0', 'JWT'],
+        area: 'Backend',
+        tags: ['OAuth 2.0', 'JWT'],
       },
       {
         id: 'req-2',
@@ -103,8 +106,8 @@ export function extractRequirementsLocally(transcript: string): ExtractionResult
           'Envía invitaciones a los asistentes seleccionados del squad.',
         ],
         suggestedPoints: 3,
-        suggestedRole: 'Fullstack',
-        suggestedTech: ['Google Calendar API', 'Node.js'],
+        area: 'Backend',
+        tags: ['Google Calendar API', 'Node.js'],
       },
     ];
   }
@@ -115,7 +118,7 @@ export function extractRequirementsLocally(transcript: string): ExtractionResult
     summary:
       'Resultado de ejemplo generado sin IA: el servidor no tiene GEMINI_API_KEY configurada, así que se eligió la plantilla más parecida por palabras clave.',
     techStack,
-    requirements,
+    requirements: requirements.map((r) => ({ ...r, definitionOfDone: defaultDefinitionOfDone(r.area) })),
     source: 'local',
   };
 }

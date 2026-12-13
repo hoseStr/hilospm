@@ -4,6 +4,7 @@
  */
 import { Router, type Request, type Response } from 'express';
 import { GoogleGenAI } from '@google/genai';
+import { AREAS, HttpError } from './validate.ts';
 
 const MODEL = process.env.GEMINI_MODEL || 'gemini-flash-latest';
 const apiKey = process.env.GEMINI_API_KEY;
@@ -37,25 +38,17 @@ const requirementsSchema = {
           title: { type: 'string' },
           userStory: { type: 'string', description: 'Formato: Como <rol>, quiero <acción> para <beneficio>.' },
           acceptanceCriteria: { type: 'array', items: { type: 'string' } },
+          definitionOfDone: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Definición de Listo: 2 a 4 condiciones verificables para dar la historia por terminada.',
+          },
           suggestedPoints: { type: 'integer', enum: [1, 2, 3, 5, 8, 13] },
           priority: { type: 'string', enum: ['baja', 'media', 'alta', 'urgente'] },
-          suggestedRole: { type: 'string' },
-          suggestedTech: { type: 'array', items: { type: 'string' } },
-          suggestedAssigneeId: {
-            type: 'string',
-            description: 'id del miembro del equipo más adecuado según tecnologías y carga, o cadena vacía.',
-          },
+          area: { type: 'string', enum: [...AREAS], description: 'Área técnica principal: decide qué rol recibe la historia.' },
+          tags: { type: 'array', items: { type: 'string' }, description: 'Tecnologías o componentes concretos (máximo 4).' },
         },
-        required: [
-          'title',
-          'userStory',
-          'acceptanceCriteria',
-          'suggestedPoints',
-          'priority',
-          'suggestedRole',
-          'suggestedTech',
-          'suggestedAssigneeId',
-        ],
+        required: ['title', 'userStory', 'acceptanceCriteria', 'definitionOfDone', 'suggestedPoints', 'priority', 'area', 'tags'],
       },
     },
   },
@@ -140,32 +133,29 @@ export function aiHealth(_req: Request, res: Response) {
 aiRouter.post('/requirements', async (req: Request, res: Response) => {
   if (!ai) return sendError(res, 503, 'La IA no está configurada en el servidor.');
 
-  const { transcript, audio, members = [] } = req.body ?? {};
+  const { transcript, audio, project } = req.body ?? {};
   const hasText = typeof transcript === 'string' && transcript.trim().length > 0;
   const hasAudio = audio && typeof audio.data === 'string' && typeof audio.mimeType === 'string';
 
   if (!hasText && !hasAudio) return sendError(res, 400, 'Envía una transcripción o un audio.');
-  if (hasText && transcript.length > 30000) return sendError(res, 413, 'La transcripción es demasiado larga.');
+  if (hasText && transcript.length > 50000) return sendError(res, 413, 'La transcripción es demasiado larga.');
   if (hasAudio && Buffer.byteLength(audio.data, 'base64') > MAX_AUDIO_BYTES) {
     return sendError(res, 413, 'El audio supera los 18 MB. Recórtalo o súbelo por partes.');
   }
-
-  const team = (members as Array<Record<string, unknown>>).slice(0, 30).map((m) => ({
-    id: m.id,
-    name: m.name,
-    role: m.role,
-    technologies: m.technologies,
-    freeHours: m.freeHours,
-  }));
 
   const instructions = [
     'Eres un analista ágil senior. A partir de la nota del cliente o la reunión, extrae requerimientos accionables.',
     'Escribe todo en español neutro. Divide el trabajo en historias pequeñas e independientes (entre 2 y 8).',
     'Cada historia lleva entre 2 y 5 criterios de aceptación verificables (preferiblemente en formato Dado/Cuando/Entonces).',
+    'Cada historia lleva su Definición de Listo (definitionOfDone): de 2 a 4 condiciones concretas para darla por terminada, por ejemplo pruebas automatizadas de lo que cambia, revisión del código, despliegue en el entorno de pruebas o la validación del cliente. Que sean específicas de la historia, no genéricas.',
+    `Clasifica cada historia en un área técnica (area): ${AREAS.join(', ')}. Si mezcla varias, divídela o elige la principal. Ej.: tablas, migraciones o consultas → "Base de datos"; pantallas → "Frontend"; endpoints o integraciones → "Backend"; pruebas → "QA"; prototipos → "Diseño UI/UX"; despliegue o infraestructura → "DevOps".`,
+    'En tags pon las tecnologías o componentes concretos que menciona o requiere la historia (máximo 4).',
     'Estima en puntos Fibonacci. Marca como "urgente" o "alta" solo lo que el hablante declare urgente o bloqueante.',
     'Lo que el hablante deje explícitamente para una fase posterior, inclúyelo con prioridad "baja".',
     'No inventes funcionalidades que no se mencionen.',
-    `Equipo disponible (elige suggestedAssigneeId entre estos ids según tecnologías y horas libres): ${JSON.stringify(team)}`,
+    ...(project && typeof project.name === 'string'
+      ? [`Proyecto: ${String(project.name).slice(0, 150)}. Contexto: ${String(project.description ?? '').slice(0, 1000)}`]
+      : []),
   ].join('\n');
 
   const parts: Array<Record<string, unknown>> = [];
@@ -247,3 +237,65 @@ aiRouter.post('/voice-command', async (req: Request, res: Response) => {
     sendError(res, status, message);
   }
 });
+
+/* ------------------------------------------------------------------ */
+/* Actas de reunión                                                    */
+/* ------------------------------------------------------------------ */
+
+export interface MinutesContent {
+  summary: string;
+  decisions: string[];
+  actionItems: { task: string; owner: string; due: string }[];
+  nextSteps: string[];
+}
+
+const minutesSchema = {
+  type: 'object',
+  properties: {
+    summary: { type: 'string', description: 'Resumen de la reunión en 3 a 5 frases.' },
+    decisions: { type: 'array', items: { type: 'string' }, description: 'Decisiones y acuerdos tomados.' },
+    actionItems: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          task: { type: 'string' },
+          owner: { type: 'string', description: 'Nombre de la persona responsable, o cadena vacía si no se dijo.' },
+          due: { type: 'string', description: 'Fecha o plazo acordado tal como se dijo, o cadena vacía.' },
+        },
+        required: ['task', 'owner', 'due'],
+      },
+    },
+    nextSteps: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['summary', 'decisions', 'actionItems', 'nextSteps'],
+};
+
+/** Redacta el acta con Gemini. Devuelve null si la IA no está configurada. */
+export async function aiMinutes(input: {
+  title: string;
+  date: string;
+  attendees: string[];
+  notes: string;
+}): Promise<MinutesContent | null> {
+  if (!ai) return null;
+  const instructions = [
+    'Eres el secretario de un equipo de software. Redacta el acta de la reunión a partir de las notas o la transcripción.',
+    'Escribe en español neutro y en tercera persona. Sé fiel a lo dicho: no inventes acuerdos, responsables ni fechas.',
+    'Las decisiones son lo que quedó acordado; los compromisos (actionItems) son tareas concretas con su responsable y plazo si se mencionaron.',
+    'En nextSteps pon lo que quedó pendiente o para una fase posterior.',
+    `Reunión: ${input.title}. Fecha: ${input.date}. Asistentes: ${input.attendees.join(', ') || 'sin registrar'}.`,
+  ].join('\n');
+  try {
+    const response = await ai.models.generateContent({
+      model: MODEL,
+      contents: [{ role: 'user', parts: [{ text: `Notas de la reunión:\n"""\n${input.notes.slice(0, 50000)}\n"""` }] }],
+      config: { systemInstruction: instructions, responseMimeType: 'application/json', responseJsonSchema: minutesSchema, temperature: 0.2 },
+    });
+    return parseJson(response.text) as MinutesContent;
+  } catch (err) {
+    console.error('[minutes]', err);
+    const { status, message } = describeGeminiError(err);
+    throw new HttpError(status, message);
+  }
+}

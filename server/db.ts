@@ -190,6 +190,45 @@ const MIGRATIONS: string[] = [
   ALTER TABLE meetings_v3 RENAME TO meetings;
   CREATE INDEX meetings_project ON meetings(project_id);
   `,
+
+  // v4: backlog con IA. Historias con criterios de aceptación, Definición de Listo (lista
+  // marcable), área técnica (para asignar por rol) y reunión de origen; notas de las reuniones.
+  `
+  ALTER TABLE tasks ADD COLUMN acceptance_criteria TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE tasks ADD COLUMN definition_of_done TEXT NOT NULL DEFAULT '[]'; -- [{ text, done }]
+  ALTER TABLE tasks ADD COLUMN area TEXT NOT NULL DEFAULT '';
+  ALTER TABLE tasks ADD COLUMN source_meeting_id TEXT NOT NULL DEFAULT '';
+  ALTER TABLE meetings ADD COLUMN notes TEXT NOT NULL DEFAULT '';
+  `,
+
+  // v5: actas, reportes y su historial de envíos; ajustes de envío automático por proyecto.
+  `
+  ALTER TABLE meetings ADD COLUMN minutes TEXT NOT NULL DEFAULT '';           -- JSON del acta, o vacío
+  ALTER TABLE meetings ADD COLUMN minutes_sent_at TEXT NOT NULL DEFAULT '';
+  ALTER TABLE projects ADD COLUMN auto_minutes INTEGER NOT NULL DEFAULT 0;     -- enviar el acta al guardar las notas
+  ALTER TABLE projects ADD COLUMN weekly_report INTEGER NOT NULL DEFAULT 0;    -- reporte de progreso cada viernes
+  ALTER TABLE projects ADD COLUMN report_emails TEXT NOT NULL DEFAULT '[]';    -- clientes que reciben los reportes
+  ALTER TABLE projects ADD COLUMN last_weekly_report TEXT NOT NULL DEFAULT '';
+  CREATE TABLE communications (
+    id          TEXT PRIMARY KEY,
+    project_id  TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    kind        TEXT NOT NULL CHECK (kind IN ('acta', 'planificacion', 'progreso')),
+    subject     TEXT NOT NULL,
+    recipients  TEXT NOT NULL DEFAULT '[]',
+    status      TEXT NOT NULL CHECK (status IN ('enviado', 'simulado', 'sin_smtp', 'error')),
+    detail      TEXT NOT NULL DEFAULT '',
+    html        TEXT NOT NULL DEFAULT '',
+    automatic   INTEGER NOT NULL DEFAULT 0,
+    created_by  TEXT REFERENCES users(id) ON DELETE SET NULL,
+    created_at  TEXT NOT NULL
+  );
+  CREATE INDEX communications_project ON communications(project_id, created_at);
+  `,
+
+  // v6: límites de trabajo en curso (WIP) por columna del tablero.
+  `
+  ALTER TABLE projects ADD COLUMN wip_limits TEXT NOT NULL DEFAULT '{}'; -- {"in_progress": 4, "review": 3}
+  `,
 ];
 
 function migrate() {

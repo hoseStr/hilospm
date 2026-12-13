@@ -21,7 +21,7 @@ const TIMEZONES = [
 ];
 
 const inputClass =
-  'w-full px-3 py-2.5 bg-slate-900 border border-purple-900/40 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-purple-500 min-h-[40px]';
+  'w-full px-3 py-2.5 bg-surface-2 border border-line rounded-xl text-xs text-ink placeholder:text-ink-4 focus:outline-none focus:ring-1 focus:ring-brand min-h-[40px]';
 
 /** Perfil de la persona: el correo viene de Google; GitHub se verifica en el servidor. */
 export const ProfileModal: React.FC<ProfileModalProps> = ({ user, member, onClose, onSaved }) => {
@@ -63,7 +63,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({ user, member, onClos
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
       <form
@@ -71,42 +71,42 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({ user, member, onClos
         aria-modal="true"
         aria-labelledby="profile-title"
         onSubmit={handleSubmit}
-        className="bg-[#121422] border border-purple-800/50 rounded-2xl p-6 w-full max-w-md shadow-2xl space-y-4"
+        className="bg-surface border border-brand-line rounded-xl p-6 w-full max-w-md shadow-pop space-y-4"
       >
-        <div className="flex items-center justify-between pb-3 border-b border-purple-900/30">
-          <h3 id="profile-title" className="text-base font-bold text-white flex items-center gap-2">
-            <UserCog className="w-5 h-5 text-purple-400" /> Mi perfil
+        <div className="flex items-center justify-between pb-3 border-b border-line">
+          <h3 id="profile-title" className="text-base font-bold text-ink flex items-center gap-2">
+            <UserCog className="w-5 h-5 text-brand-ink" /> Mi perfil
           </h3>
-          <button type="button" onClick={onClose} aria-label="Cerrar" className="text-slate-400 hover:text-white p-1">
+          <button type="button" onClick={onClose} aria-label="Cerrar" className="text-ink-3 hover:text-ink p-1">
             <X className="w-5 h-5" />
           </button>
         </div>
 
         <div className="flex items-center gap-3">
           {user.avatar ? (
-            <img src={user.avatar} alt="" referrerPolicy="no-referrer" className="w-12 h-12 rounded-xl border border-purple-600/50" />
+            <img src={user.avatar} alt="" referrerPolicy="no-referrer" className="w-12 h-12 rounded-xl border border-brand" />
           ) : (
-            <div className="w-12 h-12 rounded-xl bg-purple-900/80 border border-purple-600/50 flex items-center justify-center text-sm font-bold text-purple-200">
+            <div className="w-12 h-12 rounded-xl bg-brand-soft border border-brand flex items-center justify-center text-sm font-bold text-brand-ink">
               {user.name.substring(0, 2).toUpperCase()}
             </div>
           )}
           <div className="min-w-0">
-            <p className="text-xs text-slate-400 flex items-center gap-1.5">
+            <p className="text-xs text-ink-3 flex items-center gap-1.5">
               <Mail className="w-3.5 h-3.5" /> Correo de Google
             </p>
-            <p className="text-sm text-white font-mono truncate">{user.email}</p>
+            <p className="text-sm text-ink tabular-nums truncate">{user.email}</p>
           </div>
         </div>
 
         <div>
-          <label htmlFor="profile-name" className="block text-xs font-medium text-slate-300 mb-1">
+          <label htmlFor="profile-name" className="block text-xs font-medium text-ink-2 mb-1">
             Nombre
           </label>
           <input id="profile-name" required maxLength={80} value={name} onChange={(e) => setName(e.target.value)} className={inputClass} />
         </div>
 
         <div>
-          <label htmlFor="profile-github" className="block text-xs font-medium text-slate-300 mb-1 flex items-center gap-1.5">
+          <label htmlFor="profile-github" className="block text-xs font-medium text-ink-2 mb-1 flex items-center gap-1.5">
             <Github className="w-3.5 h-3.5" /> Usuario de GitHub
           </label>
           <input
@@ -115,14 +115,14 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({ user, member, onClos
             onChange={(e) => setGithub(e.target.value)}
             placeholder="tu-usuario"
             autoComplete="off"
-            className={`${inputClass} font-mono`}
+            className={`${inputClass} tabular-nums`}
           />
-          <p className="text-[11px] text-slate-500 mt-1">Se usa para invitarte a los repositorios del proyecto. Lo verificamos con GitHub.</p>
+          <p className="text-[11px] text-ink-4 mt-1">Se usa para invitarte a los repositorios del proyecto. Lo verificamos con GitHub.</p>
         </div>
 
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label htmlFor="profile-tz" className="block text-xs font-medium text-slate-300 mb-1">
+            <label htmlFor="profile-tz" className="block text-xs font-medium text-ink-2 mb-1">
               Zona horaria
             </label>
             <select id="profile-tz" value={timezone} onChange={(e) => setTimezone(e.target.value)} className={inputClass}>
@@ -134,7 +134,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({ user, member, onClos
             </select>
           </div>
           <div>
-            <label htmlFor="profile-hours" className="block text-xs font-medium text-slate-300 mb-1">
+            <label htmlFor="profile-hours" className="block text-xs font-medium text-ink-2 mb-1">
               Horas por semana
             </label>
             <input
@@ -151,7 +151,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({ user, member, onClos
         </div>
 
         <div>
-          <label htmlFor="profile-schedule" className="block text-xs font-medium text-slate-300 mb-1">
+          <label htmlFor="profile-schedule" className="block text-xs font-medium text-ink-2 mb-1">
             Horario de disponibilidad
           </label>
           <input
@@ -164,16 +164,16 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({ user, member, onClos
           />
         </div>
 
-        {error && <p className="text-xs text-amber-300">{error}</p>}
+        {error && <p className="text-xs text-warning">{error}</p>}
 
-        <div className="flex justify-end gap-3 pt-2 border-t border-purple-900/30">
-          <button type="button" onClick={onClose} className="px-4 py-2 text-xs text-slate-400 hover:text-white">
+        <div className="flex justify-end gap-3 pt-2 border-t border-line">
+          <button type="button" onClick={onClose} className="px-4 py-2 text-xs text-ink-3 hover:text-ink">
             Cancelar
           </button>
           <button
             type="submit"
             disabled={isSaving}
-            className="px-5 py-2.5 text-xs font-semibold text-white bg-purple-600 hover:bg-purple-500 disabled:opacity-50 rounded-xl inline-flex items-center gap-2"
+            className="px-5 py-2.5 text-xs font-semibold text-on-brand bg-brand hover:bg-brand-hover disabled:opacity-50 rounded-xl inline-flex items-center gap-2"
           >
             {isSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
             Guardar

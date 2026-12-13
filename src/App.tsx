@@ -4,7 +4,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Task, TaskStatus, TeamMember, TeamRole, Sprint, ScheduledMeeting, MeetingInput, VoiceCommandLog, View, Workspace, ProjectState, InvitationDelivery } from './types';
+import { Task, TaskStatus, TeamMember, TeamRole, Sprint, ScheduledMeeting, MeetingInput, VoiceCommandLog, View, Workspace, ProjectState, InvitationDelivery, Communication, Minutes, ProjectSettings } from './types';
 import { Navbar } from './components/Navbar';
 import { LandingPage } from './components/LandingPage';
 import { AuthView } from './components/AuthView';
@@ -13,17 +13,19 @@ import { ProfileModal } from './components/ProfileModal';
 import { KanbanBoard } from './components/KanbanBoard';
 import { VoiceAgentSection } from './components/VoiceAgentSection';
 import { MeetingsView } from './components/MeetingsView';
+import { PlanningModal, type PlanPayload } from './components/PlanningModal';
 import { AvailabilityTechSection } from './components/AvailabilityTechSection';
 import { ProjectInitSection } from './components/ProjectInitSection';
+import { ReportsView } from './components/ReportsView';
 import { ToastStack, ToastItem } from './components/ToastStack';
 import { downloadJson, usePersistentState } from './lib/storage';
 import { todayISODate } from './lib/dates';
 import { backend, BackendError, SESSION_EXPIRED_EVENT } from './lib/backend';
 
-/** Horas de trabajo estimadas por story point, para calcular la carga de cada persona. */
-export const HOURS_PER_POINT = 4;
+import { HOURS_PER_POINT, backlogToPlan } from './lib/planning';
+import { useTheme } from './lib/theme';
 
-const PROJECT_VIEWS: View[] = ['kanban', 'meetings', 'voice', 'team', 'init'];
+const PROJECT_VIEWS: View[] = ['kanban', 'meetings', 'voice', 'team', 'init', 'reports'];
 const PRIVATE_VIEWS: View[] = [...PROJECT_VIEWS, 'onboarding'];
 const ALL_VIEWS: View[] = ['landing', 'auth', ...PRIVATE_VIEWS];
 
@@ -291,9 +293,23 @@ export default function App() {
   const updateTaskLocally = (taskId: string, fields: Partial<Task>) =>
     patchState((s) => ({ ...s, tasks: s.tasks.map((t) => (t.id === taskId ? { ...t, ...fields } : t)) }));
 
+  /** La Definición de Listo no bloquea, pero se avisa si una tarea se completa con condiciones sin marcar. */
+  const warnIfNotReady = (task: Pick<Task, 'title' | 'definitionOfDone'>) => {
+    const missing = (task.definitionOfDone ?? []).filter((d) => !d.done).length;
+    if (missing > 0) {
+      showToast(`"${task.title}" quedó completada con ${missing} ${missing === 1 ? 'condición' : 'condiciones'} de la Definición de Listo sin marcar.`, {
+        tone: 'warning',
+      });
+    }
+  };
+
   const handleUpdateTaskStatus = (taskId: string, newStatus: TaskStatus) => {
+    const task = tasks.find((t) => t.id === taskId);
     updateTaskLocally(taskId, { status: newStatus });
-    backend.updateTask(pid, taskId, { status: newStatus }).catch(fail);
+    backend
+      .updateTask(pid, taskId, { status: newStatus })
+      .then(() => task && newStatus === 'done' && task.status !== 'done' && warnIfNotReady(task))
+      .catch(fail);
   };
 
   const handleAssignTask = (taskId: string, memberId: string) => {
@@ -324,10 +340,12 @@ export default function App() {
 
   const handleUpdateTask = async (updated: Task) => {
     const { id, createdAt: _createdAt, ...fields } = updated;
+    const before = tasks.find((t) => t.id === id);
     updateTaskLocally(id, fields);
     try {
       await backend.updateTask(pid, id, fields);
-      showToast('Tarea actualizada.');
+      if (updated.status === 'done' && before?.status !== 'done') warnIfNotReady(updated);
+      else showToast('Tarea actualizada.');
     } catch (err) {
       fail(err);
     }
@@ -362,9 +380,35 @@ export default function App() {
     try {
       const { tasks: created } = await backend.importTasks(pid, newTasks);
       insertTasks(created);
-      showToast(`${created.length} requerimientos importados al tablero.`);
+      showToast(`${created.length} historias de usuario añadidas.`);
+      return true;
     } catch (err) {
       fail(err);
+      return false;
+    }
+  };
+
+  /* ---------------------------- Planificación ----------------------------- */
+
+  const [isPlanningOpen, setIsPlanningOpen] = useState(false);
+  const isLeader = state?.team.teamRole === 'leader';
+
+  const handleApplyPlan = async (plan: PlanPayload) => {
+    try {
+      const { sprints: newSprints, tasks: newTasks, communication } = await backend.applyPlan(pid, plan);
+      patchState((s) => ({ ...s, sprints: newSprints, tasks: newTasks }));
+      if (communication) addCommunication(communication);
+      const created = plan.newSprints.length;
+      showToast(
+        `${plan.moves.length} historias planificadas${created ? ` en ${created} ${created === 1 ? 'sprint nuevo' : 'sprints nuevos'}` : ''} y asignadas por rol.${
+          communication ? ` ${deliveryText(communication, 'Resumen')}` : ''
+        }`,
+        communication?.status === 'error' || communication?.status === 'sin_smtp' ? { tone: 'warning' } : undefined
+      );
+      return true;
+    } catch (err) {
+      fail(err);
+      return false;
     }
   };
 
@@ -459,6 +503,119 @@ export default function App() {
       })
       .catch(fail);
   };
+
+  const handleSaveMeetingNotes = async (meetingId: string, notes: string) => {
+    try {
+      const { meeting } = await backend.updateMeetingNotes(pid, meetingId, notes);
+      insertMeeting(meeting);
+      showToast('Notas de la reunión guardadas.');
+      return true;
+    } catch (err) {
+      fail(err);
+      return false;
+    }
+  };
+
+  /* --------------------------- Actas y reportes --------------------------- */
+
+  const addCommunication = (c: Communication) => patchState((s) => ({ ...s, communications: [c, ...s.communications] }));
+
+  /** Texto del resultado de un envío, para el aviso. */
+  const deliveryText = (c: Communication, what: 'Acta' | 'Reporte' | 'Resumen') => {
+    const n = c.recipients.length;
+    const o = what === 'Acta' ? 'a' : 'o';
+    if (c.status === 'enviado') return `${what} enviad${o} a ${n} ${n === 1 ? 'persona' : 'personas'}.`;
+    if (c.status === 'simulado') return `${what} registrad${o} (simulado: ${c.detail.replace(/\.$/, '').toLowerCase()}).`;
+    if (c.status === 'sin_smtp') return `${what} registrad${o}, pero no salió: falta configurar SMTP_URL en el servidor.`;
+    return `${what} no se pudo enviar: ${c.detail}`;
+  };
+
+  const handleGenerateMinutes = async (meetingId: string) => {
+    try {
+      const { meeting } = await backend.generateMinutes(pid, meetingId);
+      insertMeeting(meeting);
+      showToast(meeting.minutes?.source === 'ia' ? 'Acta redactada con IA. Revísala antes de enviarla.' : 'Acta resumida sin IA (falta GEMINI_API_KEY). Revísala antes de enviarla.');
+      return true;
+    } catch (err) {
+      fail(err);
+      return false;
+    }
+  };
+
+  const handleSaveMinutes = async (meetingId: string, minutes: Omit<Minutes, 'source' | 'generatedAt'>) => {
+    try {
+      const { meeting } = await backend.saveMinutes(pid, meetingId, minutes);
+      insertMeeting(meeting);
+      showToast('Acta guardada.');
+      return true;
+    } catch (err) {
+      fail(err);
+      return false;
+    }
+  };
+
+  const handleSendMinutes = async (meetingId: string) => {
+    try {
+      const { meeting, communication } = await backend.sendMinutes(pid, meetingId);
+      insertMeeting(meeting);
+      addCommunication(communication);
+      const bad = communication.status === 'error' || communication.status === 'sin_smtp';
+      showToast(deliveryText(communication, 'Acta'), bad ? { tone: 'warning' } : undefined);
+      return !bad;
+    } catch (err) {
+      fail(err);
+      return false;
+    }
+  };
+
+  const loadReport = useCallback(
+    async (sprintId: string) => {
+      try {
+        return (await backend.progressReport(pid, sprintId)).report;
+      } catch (err) {
+        fail(err);
+        return null;
+      }
+    },
+    [pid, fail]
+  );
+
+  const loadCommunicationHtml = async (id: string) => {
+    try {
+      return (await backend.communicationHtml(pid, id)).html;
+    } catch (err) {
+      fail(err);
+      return null;
+    }
+  };
+
+  const handleSendReport = async (sprintId: string, includeClients: boolean) => {
+    try {
+      const { communication } = await backend.sendProgressReport(pid, sprintId, includeClients);
+      addCommunication(communication);
+      const bad = communication.status === 'error' || communication.status === 'sin_smtp';
+      showToast(deliveryText(communication, 'Reporte'), bad ? { tone: 'warning' } : undefined);
+      return !bad;
+    } catch (err) {
+      fail(err);
+      return false;
+    }
+  };
+
+  const handleSaveSettings = async (settings: Partial<ProjectSettings>, message = 'Envíos automáticos guardados.') => {
+    try {
+      const { project } = await backend.updateSettings(pid, settings);
+      patchState((s) => ({ ...s, project }));
+      showToast(message);
+      return true;
+    } catch (err) {
+      fail(err);
+      return false;
+    }
+  };
+
+  // Reunión elegida en "Generar backlog": Inicializar la usa como fuente.
+  const [initMeetingId, setInitMeetingId] = useState<string | null>(null);
 
   const loadAvailability = useCallback(
     async (from: string, to: string) => (await backend.availability(pid, from, to)).members,
@@ -600,6 +757,8 @@ export default function App() {
   /* --------------------------------- Perfil -------------------------------- */
 
   const [isProfileOpen, setIsProfileOpen] = useState(false);
+  const { preference: themePreference, setTheme } = useTheme();
+  const [sidebarCollapsed, setSidebarCollapsed] = usePersistentState('menuContraido', false);
   const handleProfileSaved = async () => {
     setIsProfileOpen(false);
     await loadWorkspace();
@@ -611,9 +770,12 @@ export default function App() {
 
   const workSprintId = activeSprintId === 'all' ? defaultSprintId(sprints) : activeSprintId;
   const showProjectView = isAuthenticated && state !== null && PROJECT_VIEWS.includes(currentView);
+  // Barra lateral en toda la app autenticada; la portada y el acceso usan la barra superior.
+  const withSidebar = isAuthenticated && currentView !== 'landing' && currentView !== 'auth';
+  const mainPad = withSidebar ? (sidebarCollapsed ? 'lg:pl-16' : 'lg:pl-60') : '';
 
   return (
-    <div className="min-h-screen bg-[#0c0d14] text-slate-100 flex flex-col font-sans selection:bg-purple-600 selection:text-white">
+    <div className="min-h-screen bg-canvas text-ink flex flex-col font-sans">
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
 
       {currentView !== 'auth' && (
@@ -631,6 +793,11 @@ export default function App() {
           onNewProject={() => navigate('onboarding')}
           onEditProfile={() => setIsProfileOpen(true)}
           invitationCount={workspace?.invitations.length ?? 0}
+          theme={themePreference}
+          onChangeTheme={setTheme}
+          sidebar={withSidebar}
+          collapsed={sidebarCollapsed}
+          onToggleCollapsed={() => setSidebarCollapsed((c) => !c)}
         />
       )}
 
@@ -643,7 +810,11 @@ export default function App() {
         />
       )}
 
-      <main className="flex-1">
+      {isPlanningOpen && state && (
+        <PlanningModal tasks={tasks} sprints={sprints} members={members} onClose={() => setIsPlanningOpen(false)} onApply={handleApplyPlan} />
+      )}
+
+      <main className={`flex-1 transition-[padding] duration-200 ${mainPad}`}>
         {currentView === 'landing' && (
           <LandingPage onStart={() => navigate(isAuthenticated ? 'kanban' : 'auth')} onQuickDemo={handleDemoLogin} />
         )}
@@ -664,8 +835,8 @@ export default function App() {
 
         {(phase === 'loading' || (isAuthenticated && PROJECT_VIEWS.includes(currentView) && !state && projects.length > 0)) &&
           currentView !== 'landing' && (
-            <div className="flex items-center justify-center py-32 text-xs text-slate-400 gap-2">
-              <span className="w-4 h-4 border-2 border-purple-400/30 border-t-purple-400 rounded-full animate-spin" />
+            <div className="flex items-center justify-center py-32 text-xs text-ink-3 gap-2">
+              <span className="w-4 h-4 border-2 border-brand border-t-brand rounded-full animate-spin" />
               Cargando tu espacio de trabajo...
             </div>
           )}
@@ -684,6 +855,19 @@ export default function App() {
             onDeleteTask={handleDeleteTask}
             onCreateSprint={handleCreateSprint}
             onCompleteSprint={handleCompleteSprint}
+            onPlanSprints={isLeader ? () => setIsPlanningOpen(true) : undefined}
+            backlogPending={backlogToPlan(tasks, sprints).length}
+            wipLimits={state?.project.settings?.wipLimits}
+            onChangeWipLimit={
+              isLeader
+                ? (status, limit) => {
+                    const current = { ...(state?.project.settings?.wipLimits ?? {}) };
+                    if (limit > 0) current[status] = limit;
+                    else delete current[status];
+                    handleSaveSettings({ wipLimits: current }, limit > 0 ? `Límite WIP guardado: máximo ${limit} tareas.` : 'Límite WIP quitado.');
+                  }
+                : undefined
+            }
           />
         )}
 
@@ -698,6 +882,14 @@ export default function App() {
             loadAvailability={loadAvailability}
             onCreate={handleAddMeeting}
             onDelete={handleDeleteMeeting}
+            onSaveNotes={handleSaveMeetingNotes}
+            onGenerateBacklog={(id) => {
+              setInitMeetingId(id);
+              navigate('init');
+            }}
+            onGenerateMinutes={handleGenerateMinutes}
+            onSaveMinutes={handleSaveMinutes}
+            onSendMinutes={handleSendMinutes}
             onConnectCalendar={() => window.location.assign(backend.connectCalendarUrl)}
             onDisconnectCalendar={handleDisconnectCalendar}
           />
@@ -742,9 +934,32 @@ export default function App() {
             key={pid}
             members={members}
             sprints={sprints}
-            activeSprintId={workSprintId}
+            meetings={meetings}
+            project={{ name: state?.project.name ?? '', description: state?.project.description ?? '' }}
+            initialMeetingId={initMeetingId}
+            isLeader={isLeader}
             onImportTasksToKanban={handleImportTasksToKanban}
+            onSaveMeetingNotes={handleSaveMeetingNotes}
             onNavigateToKanban={() => navigate('kanban')}
+            onOpenPlanning={() => setIsPlanningOpen(true)}
+          />
+        )}
+
+        {showProjectView && currentView === 'reports' && state && (
+          <ReportsView
+            key={pid}
+            sprints={sprints}
+            meetings={meetings}
+            communications={state.communications}
+            settings={state.project.settings ?? { autoMinutes: false, weeklyReport: false, reportEmails: [], wipLimits: {} }}
+            isLeader={isLeader}
+            teamSize={members.length}
+            isDemo={state.project.isDemo}
+            loadReport={loadReport}
+            loadHtml={loadCommunicationHtml}
+            onSendReport={handleSendReport}
+            onSaveSettings={handleSaveSettings}
+            onOpenMeetings={() => navigate('meetings')}
           />
         )}
       </main>
