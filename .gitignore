@@ -7,3 +7,6 @@ coverage/
 .env*
 !.env.example
 server.js
+
+# Base de datos SQLite local
+data/

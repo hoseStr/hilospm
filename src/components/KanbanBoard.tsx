@@ -97,7 +97,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
   const [sprintStart, setSprintStart] = useState(toDateInput(new Date()));
   const [sprintEnd, setSprintEnd] = useState(toDateInput(addDays(new Date(), 14)));
   const [isCloseSprintOpen, setIsCloseSprintOpen] = useState(false);
-  const [closeTarget, setCloseTarget] = useState('sprint-backlog');
+  const [closeTarget, setCloseTarget] = useState('');
 
   const openCreateModal = (status: TaskStatus = 'backlog') => {
     setEditingTask(null);
@@ -196,7 +196,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
       title: newTitle.trim(),
       description: newDesc.trim() || 'Sin descripción adicional.',
       status: newStatus,
-      sprintId: newSprintId || sprints[0]?.id || 'sprint-backlog',
+      sprintId: newSprintId || sprints[0]?.id || '',
       storyPoints: Number(newPoints) || 3,
       priority: newPriority,
       assigneeId: newAssignee,
@@ -296,10 +296,10 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
               <span>Nuevo sprint</span>
             </button>
 
-            {currentSprint && currentSprint.status !== 'completed' && currentSprint.id !== 'sprint-backlog' && (
+            {currentSprint && currentSprint.status !== 'completed' && !currentSprint.isBacklog && (
               <button
                 onClick={() => {
-                  setCloseTarget(closeCandidates.find((s) => s.id !== 'sprint-backlog')?.id || 'sprint-backlog');
+                  setCloseTarget(closeCandidates.find((s) => !s.isBacklog)?.id || closeCandidates[0]?.id || '');
                   setIsCloseSprintOpen(true);
                 }}
                 className="flex items-center gap-1.5 px-3 py-2 bg-slate-900 border border-purple-900/50 hover:border-emerald-600/60 text-slate-200 rounded-xl text-xs font-medium transition-all min-h-[44px]"
@@ -801,7 +801,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                 required
                 value={sprintName}
                 onChange={(e) => setSprintName(e.target.value)}
-                placeholder={`Sprint ${sprints.filter((s) => s.id !== 'sprint-backlog').length + 14}`}
+                placeholder={`Sprint ${sprints.filter((s) => !s.isBacklog).length + 1}`}
                 className="w-full px-3.5 py-2.5 bg-slate-900 border border-purple-900/40 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-purple-500"
               />
             </div>
@@ -877,6 +877,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                 Cancelar
               </button>
               <button
+                disabled={!closeTarget}
                 onClick={() => {
                   onCompleteSprint(currentSprint.id, closeTarget);
                   setIsCloseSprintOpen(false);

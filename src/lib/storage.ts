@@ -1,8 +1,17 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 
 /** Cambia este número si cambia la forma de los datos guardados: se descartan los antiguos. */
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3; // v3: los datos viven en el servidor; aquí solo el proyecto seleccionado.
 const PREFIX = `hilospm:v${SCHEMA_VERSION}:`;
+
+// Limpia lo que guardaban versiones anteriores (tareas, miembros, sesión simulada...).
+try {
+  Object.keys(window.localStorage)
+    .filter((k) => k.startsWith('hilospm:') && !k.startsWith(PREFIX))
+    .forEach((k) => window.localStorage.removeItem(k));
+} catch {
+  // almacenamiento bloqueado: nada que limpiar
+}
 
 function read<T>(key: string, fallback: T): T {
   try {
@@ -36,17 +45,6 @@ export function usePersistentState<T>(key: string, initial: T | (() => T)): [T, 
   }, [key, value]);
 
   return [value, setValue];
-}
-
-/** Borra todos los datos guardados por la app. */
-export function clearPersistedState(): void {
-  try {
-    Object.keys(window.localStorage)
-      .filter((k) => k.startsWith('hilospm:'))
-      .forEach((k) => window.localStorage.removeItem(k));
-  } catch {
-    // nada que limpiar
-  }
 }
 
 /** Exporta todos los datos de la app como un archivo JSON descargable. */

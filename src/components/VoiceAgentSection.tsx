@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Task, TaskStatus, TeamMember, ScheduledMeeting, VoiceCommandLog, VoiceAction, MeetingType } from '../types';
+import { Task, TaskStatus, TeamMember, ScheduledMeeting, VoiceCommandLog, VoiceAction, MeetingInput } from '../types';
+import { DEFAULT_DURATION, MEETING_LABEL, MEETING_TITLE } from '../lib/meetings';
 import {
   Mic,
   Send,
@@ -12,20 +13,10 @@ import {
   VolumeX,
   History,
   Video,
-  Download,
-  Trash2,
   Loader2,
-  Sparkles,
 } from 'lucide-react';
 import { interpretCommand } from '../lib/api';
-import {
-  downloadIcs,
-  formatMeetingRange,
-  formatTimestamp,
-  googleCalendarUrl,
-  nextWorkday,
-  toDateInput,
-} from '../lib/dates';
+import { formatMeetingRange, formatTimestamp } from '../lib/dates';
 
 interface VoiceAgentSectionProps {
   tasks: Task[];
@@ -36,8 +27,10 @@ interface VoiceAgentSectionProps {
   onUpdateTaskStatus: (taskId: string, newStatus: TaskStatus) => void;
   onAssignTask: (taskId: string, memberId: string) => void;
   onCreateTask: (newTask: Omit<Task, 'id' | 'createdAt'>) => void;
-  onAddMeeting: (meeting: ScheduledMeeting) => void;
-  onDeleteMeeting: (meetingId: string) => void;
+  onAddMeeting: (meeting: MeetingInput) => void;
+  onOpenMeetings: () => void;
+  /** Las reuniones dictadas se crean en Google Calendar si está conectado. */
+  calendarConnected: boolean;
   onAddVoiceLog: (log: VoiceCommandLog) => void;
 }
 
@@ -48,20 +41,12 @@ const STATUS_LABEL: Record<TaskStatus, string> = {
   done: 'Completado',
 };
 
-const MEETING_LABEL: Record<MeetingType, string> = {
-  daily: 'Daily',
-  sprint_planning: 'Sprint Planning',
-  retrospective: 'Retrospectiva',
-  demo: 'Demo',
-};
-
-const DEFAULT_DURATION: Record<MeetingType, number> = { daily: 15, sprint_planning: 60, retrospective: 45, demo: 45 };
-
 const QUICK_COMMANDS = [
   'Asignar "Migrar base de datos" a Mateo',
   'Marcar "Configurar pipeline CI/CD" como completada',
   'Mover "Componente de entrada por voz" a En Revisión',
   'Agendar retrospectiva para el viernes a las 4 pm',
+  'Agendar levantamiento con el cliente el jueves a las 10',
   'Crear tarea "Refactorizar pasarela de pagos" para Camila con 5 puntos',
 ];
 
@@ -100,7 +85,8 @@ export const VoiceAgentSection: React.FC<VoiceAgentSectionProps> = ({
   onAssignTask,
   onCreateTask,
   onAddMeeting,
-  onDeleteMeeting,
+  onOpenMeetings,
+  calendarConnected,
   onAddVoiceLog,
 }) => {
   const [isListening, setIsListening] = useState(false);
@@ -175,13 +161,15 @@ export const VoiceAgentSection: React.FC<VoiceAgentSectionProps> = ({
           return { ok: false, message: action.reply || 'No pude entender la fecha de la reunión.' };
         }
         const type = m.type ?? 'daily';
-        const meeting: ScheduledMeeting = {
-          id: `meet-${Date.now()}`,
-          title: m.title || MEETING_LABEL[type],
+        const meeting: MeetingInput = {
+          title: m.title || MEETING_TITLE[type],
           type,
           startISO: start.toISOString(),
           durationMinutes: m.durationMinutes || DEFAULT_DURATION[type],
-          attendees: currentMembers.map((x) => x.name),
+          attendeeIds: currentMembers.map((x) => x.id),
+          guestEmails: [],
+          agenda: '',
+          useCalendar: calendarConnected,
         };
         onAddMeeting(meeting);
         return { ok: true, message: `"${meeting.title}" agendada: ${formatMeetingRange(meeting.startISO, meeting.durationMinutes)}.` };
@@ -291,44 +279,9 @@ export const VoiceAgentSection: React.FC<VoiceAgentSectionProps> = ({
     executeCommand(transcript);
   };
 
-  /* ---------------------------- Reuniones ---------------------------- */
-
-  const [showPast, setShowPast] = useState(false);
-  const [isMeetingFormOpen, setIsMeetingFormOpen] = useState(false);
-  const [mTitle, setMTitle] = useState('');
-  const [mType, setMType] = useState<MeetingType>('daily');
-  const [mDate, setMDate] = useState(toDateInput(nextWorkday()));
-  const [mTime, setMTime] = useState('09:15');
-  const [mDuration, setMDuration] = useState(15);
-  const [mAttendees, setMAttendees] = useState<string[]>(() => members.map((m) => m.name));
-  const [mLink, setMLink] = useState('');
-
-  const now = Date.now();
-  const sortedMeetings = [...meetings].sort((a, b) => a.startISO.localeCompare(b.startISO));
-  const isPast = (m: ScheduledMeeting) => new Date(m.startISO).getTime() + m.durationMinutes * 60000 < now;
-  const pastCount = sortedMeetings.filter(isPast).length;
-  const visibleMeetings = showPast ? sortedMeetings : sortedMeetings.filter((m) => !isPast(m));
-
-  const emailsFor = (names: string[]) =>
-    names.map((n) => members.find((m) => m.name === n)?.email).filter((e): e is string => Boolean(e));
-
-  const handleMeetingSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const start = new Date(`${mDate}T${mTime}`);
-    if (Number.isNaN(start.getTime())) return;
-    onAddMeeting({
-      id: `meet-${Date.now()}`,
-      title: mTitle.trim() || MEETING_LABEL[mType],
-      type: mType,
-      startISO: start.toISOString(),
-      durationMinutes: mDuration,
-      attendees: mAttendees,
-      meetLink: /^https:\/\/meet\.google\.com\/[a-z0-9-]+$/i.test(mLink.trim()) ? mLink.trim() : undefined,
-    });
-    setMTitle('');
-    setMLink('');
-    setIsMeetingFormOpen(false);
-  };
+  const upcoming = [...meetings]
+    .filter((m) => Date.parse(m.startISO) + m.durationMinutes * 60000 >= Date.now())
+    .sort((a, b) => a.startISO.localeCompare(b.startISO));
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-24 md:pb-12">
@@ -532,225 +485,43 @@ export const VoiceAgentSection: React.FC<VoiceAgentSectionProps> = ({
             <div className="flex items-center justify-between pb-3 mb-4 border-b border-purple-900/30">
               <div className="flex items-center gap-2">
                 <Calendar className="w-4 h-4 text-purple-400" />
-                <h3 className="text-sm font-bold text-white">Reuniones del equipo</h3>
+                <h3 className="text-sm font-bold text-white">Próximas reuniones</h3>
               </div>
-              <span className="text-xs text-purple-400 font-mono tabular-nums">
-                {sortedMeetings.length - pastCount} próximas
-              </span>
+              <span className="text-xs text-purple-400 font-mono tabular-nums">{upcoming.length}</span>
             </div>
-
             <p className="text-xs text-slate-400 mb-4 leading-relaxed">
-              Añádelas a Google Calendar o descarga el .ics para Outlook y Apple Calendar. Las invitaciones salen desde tu calendario.
+              Prueba: <span className="font-mono text-slate-300">"Agendar levantamiento con el cliente el jueves a las 10"</span>.
+              {calendarConnected
+                ? ' Se crea en tu Google Calendar con enlace de Meet.'
+                : ' Conecta tu Google Calendar en Reuniones para crearlas con enlace de Meet.'}
             </p>
-
-            {visibleMeetings.length === 0 && <p className="text-xs text-slate-500 mb-3">No hay reuniones próximas.</p>}
-
-            <div className="space-y-3">
-              {visibleMeetings.map((meeting) => {
-                const past = isPast(meeting);
-                const details = `Asistentes: ${meeting.attendees.join(', ')}\nOrganizado con HiloSPM.${
-                  meeting.meetLink ? `\nVideollamada: ${meeting.meetLink}` : ''
-                }`;
-                return (
-                  <div
-                    key={meeting.id}
-                    className={`bg-slate-950/70 border border-purple-900/30 rounded-xl p-3.5 hover:border-purple-600/40 transition-colors ${
-                      past ? 'opacity-50' : ''
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2 mb-2">
-                      <div>
-                        <span className="text-[10px] uppercase tracking-wider text-purple-400 font-semibold">{MEETING_LABEL[meeting.type]}</span>
-                        <h4 className="text-xs font-semibold text-white">{meeting.title}</h4>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded bg-purple-950/80 border border-purple-800/40 text-purple-300">
-                          {meeting.durationMinutes} min
-                        </span>
-                        <button
-                          onClick={() => onDeleteMeeting(meeting.id)}
-                          title="Cancelar reunión"
-                          aria-label="Cancelar reunión"
-                          className="w-6 h-6 rounded-md flex items-center justify-center text-slate-500 hover:text-rose-400 hover:bg-rose-950/50"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 text-[11px] text-slate-400 mb-3 font-mono tabular-nums">
-                      <Clock className="w-3.5 h-3.5 text-purple-400" />
-                      <span>{formatMeetingRange(meeting.startISO, meeting.durationMinutes)}</span>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-purple-900/20">
-                      <span className="text-[11px] text-slate-400 mr-auto" title={meeting.attendees.join(', ')}>
-                        {meeting.attendees.length} asistentes
-                      </span>
-                      <a
-                        href={googleCalendarUrl({
-                          title: meeting.title,
-                          startISO: meeting.startISO,
-                          durationMinutes: meeting.durationMinutes,
-                          details,
-                          attendeesEmails: emailsFor(meeting.attendees),
-                        })}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-purple-300 bg-purple-950/60 border border-purple-700/40 rounded-lg hover:bg-purple-900/80"
-                      >
-                        <CalendarPlus className="w-3 h-3" /> Calendar
+            {upcoming.length === 0 && <p className="text-xs text-slate-500 mb-3">No hay reuniones próximas.</p>}
+            <ul className="space-y-2">
+              {upcoming.slice(0, 4).map((m) => (
+                <li key={m.id} className="bg-slate-950/70 border border-purple-900/30 rounded-xl px-3.5 py-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] uppercase tracking-wider text-purple-400 font-semibold">{MEETING_LABEL[m.type]}</span>
+                    {m.meetLink && (
+                      <a href={m.meetLink} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[11px] text-purple-300 hover:text-white">
+                        <Video className="w-3 h-3" /> Meet
                       </a>
-                      <button
-                        onClick={() =>
-                          downloadIcs({
-                            id: meeting.id,
-                            title: meeting.title,
-                            startISO: meeting.startISO,
-                            durationMinutes: meeting.durationMinutes,
-                            description: details,
-                            attendees: meeting.attendees.map((n) => ({
-                              name: n,
-                              email: members.find((m) => m.name === n)?.email ?? '',
-                            })).filter((a) => a.email),
-                          })
-                        }
-                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-300 bg-slate-900 border border-slate-700/60 rounded-lg hover:bg-slate-800"
-                      >
-                        <Download className="w-3 h-3" /> .ics
-                      </button>
-                      <a
-                        href={meeting.meetLink ?? 'https://meet.google.com/new'}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-300 bg-slate-900 border border-slate-700/60 rounded-lg hover:bg-slate-800"
-                        title={meeting.meetLink ? 'Entrar a la videollamada' : 'Crear una sala nueva de Google Meet'}
-                      >
-                        <Video className="w-3 h-3" /> {meeting.meetLink ? 'Entrar' : 'Crear Meet'}
-                      </a>
-                    </div>
+                    )}
                   </div>
-                );
-              })}
-            </div>
-
-            {pastCount > 0 && (
-              <button onClick={() => setShowPast((v) => !v)} className="mt-3 text-[11px] text-slate-400 hover:text-white">
-                {showPast ? 'Ocultar reuniones pasadas' : `Mostrar ${pastCount} reuniones pasadas`}
-              </button>
-            )}
-
-            <div className="mt-5 pt-4 border-t border-purple-900/30">
-              {!isMeetingFormOpen ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMAttendees(members.map((m) => m.name));
-                    setIsMeetingFormOpen(true);
-                  }}
-                  className="w-full py-2.5 px-3 rounded-xl bg-purple-900/30 hover:bg-purple-900/50 border border-purple-700/40 text-purple-200 text-xs font-semibold flex items-center justify-center gap-2 transition-colors min-h-[44px]"
-                >
-                  <CalendarPlus className="w-4 h-4 text-purple-400" />
-                  <span>Agendar reunión</span>
-                </button>
-              ) : (
-                <form onSubmit={handleMeetingSubmit} className="space-y-3 text-xs">
-                  <div className="grid grid-cols-2 gap-2">
-                    <select
-                      value={mType}
-                      onChange={(e) => {
-                        const t = e.target.value as MeetingType;
-                        setMType(t);
-                        setMDuration(DEFAULT_DURATION[t]);
-                      }}
-                      className="px-3 py-2 bg-slate-900 border border-purple-900/40 rounded-xl text-white"
-                      aria-label="Tipo de reunión"
-                    >
-                      {(Object.keys(MEETING_LABEL) as MeetingType[]).map((t) => (
-                        <option key={t} value={t}>
-                          {MEETING_LABEL[t]}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      value={mTitle}
-                      onChange={(e) => setMTitle(e.target.value)}
-                      placeholder={MEETING_LABEL[mType]}
-                      aria-label="Título"
-                      className="px-3 py-2 bg-slate-900 border border-purple-900/40 rounded-xl text-white placeholder-slate-500"
-                    />
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    <input
-                      type="date"
-                      required
-                      value={mDate}
-                      onChange={(e) => setMDate(e.target.value)}
-                      aria-label="Fecha"
-                      className="px-2 py-2 bg-slate-900 border border-purple-900/40 rounded-xl text-white [color-scheme:dark]"
-                    />
-                    <input
-                      type="time"
-                      required
-                      value={mTime}
-                      onChange={(e) => setMTime(e.target.value)}
-                      aria-label="Hora"
-                      className="px-2 py-2 bg-slate-900 border border-purple-900/40 rounded-xl text-white [color-scheme:dark]"
-                    />
-                    <select
-                      value={mDuration}
-                      onChange={(e) => setMDuration(Number(e.target.value))}
-                      aria-label="Duración"
-                      className="px-2 py-2 bg-slate-900 border border-purple-900/40 rounded-xl text-white"
-                    >
-                      {[15, 30, 45, 60, 90].map((d) => (
-                        <option key={d} value={d}>
-                          {d} min
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <input
-                    value={mLink}
-                    onChange={(e) => setMLink(e.target.value)}
-                    placeholder="Enlace de Meet existente (opcional)"
-                    aria-label="Enlace de Google Meet"
-                    className="w-full px-3 py-2 bg-slate-900 border border-purple-900/40 rounded-xl text-white placeholder-slate-500"
-                  />
-                  <fieldset className="flex flex-wrap gap-1.5">
-                    <legend className="text-[11px] text-slate-400 mb-1">Asistentes</legend>
-                    {members.map((m) => {
-                      const on = mAttendees.includes(m.name);
-                      return (
-                        <button
-                          key={m.id}
-                          type="button"
-                          aria-pressed={on}
-                          onClick={() => setMAttendees((prev) => (on ? prev.filter((n) => n !== m.name) : [...prev, m.name]))}
-                          className={`px-2.5 py-1 rounded-lg border text-[11px] ${
-                            on ? 'bg-purple-900/50 border-purple-600/60 text-white' : 'bg-slate-900 border-slate-700/60 text-slate-400'
-                          }`}
-                        >
-                          {m.name.split(' ')[0]}
-                        </button>
-                      );
-                    })}
-                  </fieldset>
-                  <div className="flex justify-end gap-2">
-                    <button type="button" onClick={() => setIsMeetingFormOpen(false)} className="px-3 py-2 text-slate-400 hover:text-white">
-                      Cancelar
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={mAttendees.length === 0}
-                      className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 disabled:opacity-40 text-white font-semibold inline-flex items-center gap-1.5"
-                    >
-                      <Sparkles className="w-3.5 h-3.5" /> Agendar
-                    </button>
-                  </div>
-                </form>
-              )}
-            </div>
+                  <p className="text-xs font-semibold text-white truncate">{m.title}</p>
+                  <p className="flex items-center gap-1.5 text-[11px] text-slate-400 font-mono tabular-nums mt-0.5">
+                    <Clock className="w-3 h-3 text-purple-400" />
+                    {formatMeetingRange(m.startISO, m.durationMinutes)}
+                  </p>
+                </li>
+              ))}
+            </ul>
+            <button
+              type="button"
+              onClick={onOpenMeetings}
+              className="mt-4 w-full py-2.5 px-3 rounded-xl bg-purple-900/30 hover:bg-purple-900/50 border border-purple-700/40 text-purple-200 text-xs font-semibold flex items-center justify-center gap-2 transition-colors min-h-[44px]"
+            >
+              <CalendarPlus className="w-4 h-4 text-purple-400" /> Ver y agendar reuniones
+            </button>
           </div>
         </div>
       </div>

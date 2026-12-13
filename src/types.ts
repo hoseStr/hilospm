@@ -19,10 +19,19 @@ export interface TechnologySkill {
   level: 'Básico' | 'Intermedio' | 'Avanzado' | 'Experto';
 }
 
+export type TeamRole = 'leader' | 'member';
+
 export interface TeamMember {
+  /** id del usuario. */
   id: string;
   name: string;
+  /** Rol técnico en el equipo: Frontend, Backend, QA, Scrum Master... */
   role: string;
+  /** Rol de permisos: el líder gestiona miembros, roles y proyectos. */
+  teamRole?: TeamRole;
+  githubUsername?: string;
+  /** Tiene Google Calendar conectado: se puede consultar su disponibilidad. */
+  calendarConnected?: boolean;
   email: string;
   avatar: string;
   timezone: string;
@@ -40,9 +49,11 @@ export interface Sprint {
   startDate: string;
   endDate: string;
   status: 'active' | 'planning' | 'completed';
+  /** Bandeja general de requerimientos sin sprint. No se puede cerrar. */
+  isBacklog?: boolean;
 }
 
-export type MeetingType = 'daily' | 'sprint_planning' | 'retrospective' | 'demo';
+export type MeetingType = 'requirements' | 'daily' | 'sprint_planning' | 'retrospective' | 'demo';
 
 export interface ScheduledMeeting {
   id: string;
@@ -51,8 +62,43 @@ export interface ScheduledMeeting {
   /** Inicio en ISO 8601. */
   startISO: string;
   durationMinutes: number;
-  attendees: string[];
+  /** Miembros del equipo invitados. */
+  attendeeIds: string[];
+  /** Invitados externos (por ejemplo, el cliente). */
+  guestEmails: string[];
+  agenda: string;
+  organizerId: string;
+  organizerName: string;
+  /** true si se creó en Google Calendar (con Meet e invitaciones enviadas por Google). */
+  onCalendar: boolean;
   meetLink?: string;
+  calendarUrl?: string;
+}
+
+/** Datos para crear una reunión. */
+export interface MeetingInput {
+  title: string;
+  type: MeetingType;
+  startISO: string;
+  durationMinutes: number;
+  attendeeIds: string[];
+  guestEmails: string[];
+  agenda: string;
+  meetLink?: string;
+  /** Crearla en el Google Calendar de quien la organiza, con Meet. */
+  useCalendar: boolean;
+}
+
+export interface BusyInterval {
+  start: string;
+  end: string;
+}
+
+export interface MemberAvailability {
+  id: string;
+  connected: boolean;
+  busy: BusyInterval[];
+  error?: string;
 }
 
 export interface VoiceCommandLog {
@@ -110,4 +156,86 @@ export interface VoiceAction {
   source?: 'ia' | 'local';
 }
 
-export type View = 'landing' | 'kanban' | 'voice' | 'team' | 'init' | 'auth';
+export type View = 'landing' | 'kanban' | 'meetings' | 'voice' | 'team' | 'init' | 'auth' | 'onboarding';
+
+/* ------------------------- Cuenta y espacio de trabajo ------------------------- */
+
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+  avatar: string;
+  githubUsername: string;
+  isDemo: boolean;
+  calendarConnected: boolean;
+}
+
+export interface TeamSummary {
+  id: string;
+  name: string;
+  teamRole: TeamRole;
+  jobRole: string;
+}
+
+export interface Project {
+  id: string;
+  teamId: string;
+  name: string;
+  description: string;
+  githubRepo: string;
+  isDemo: boolean;
+  createdAt: string;
+}
+
+/** Invitación pendiente de un equipo, vista por su líder. */
+export interface Invitation {
+  id: string;
+  email: string;
+  /** Rol técnico propuesto; "Por asignar" si el líder no eligió uno. */
+  role: string;
+  invitedByName: string;
+  createdAt: string;
+  expiresAt: string;
+  expired: boolean;
+}
+
+/** Invitación dirigida al usuario actual. */
+export interface MyInvitation {
+  id: string;
+  teamId: string;
+  teamName: string;
+  role: string;
+  invitedByName: string;
+  createdAt: string;
+}
+
+/** Resultado de crear o reenviar una invitación. */
+export interface InvitationDelivery {
+  invitation: Invitation;
+  emailSent: boolean;
+  /** Enlace para compartir a mano si el correo no salió. */
+  link: string;
+  emailError?: string;
+}
+
+/** Respuesta de GET /api/me. */
+export interface Workspace {
+  user: User;
+  teams: TeamSummary[];
+  projects: Project[];
+  invitations: MyInvitation[];
+  /** El servidor tiene Google configurado y la cuenta no es demo. */
+  calendarAvailable: boolean;
+}
+
+/** Respuesta de GET /api/projects/:id: todo lo que muestra la app de un proyecto. */
+export interface ProjectState {
+  project: Project;
+  team: { id: string; name: string; teamRole: TeamRole };
+  members: TeamMember[];
+  sprints: Sprint[];
+  tasks: Task[];
+  meetings: ScheduledMeeting[];
+  voiceLogs: VoiceCommandLog[];
+  invitations: Invitation[];
+}

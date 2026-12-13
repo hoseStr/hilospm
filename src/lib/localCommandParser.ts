@@ -115,6 +115,7 @@ export function parseMeetingDate(text: string, now = new Date()): Date {
 }
 
 const DEFAULT_DURATION: Record<MeetingType, number> = {
+  requirements: 60,
   daily: 15,
   sprint_planning: 60,
   retrospective: 45,
@@ -122,6 +123,7 @@ const DEFAULT_DURATION: Record<MeetingType, number> = {
 };
 
 const MEETING_TITLES: Record<MeetingType, string> = {
+  requirements: 'Levantamiento de requerimientos',
   daily: 'Daily Standup',
   sprint_planning: 'Sprint Planning',
   retrospective: 'Retrospectiva del Sprint',
@@ -133,9 +135,10 @@ export function parseCommandLocally(command: string, tasks: Task[], members: Tea
   const unknown = (reply: string): VoiceAction => ({ action: 'unknown', reply, source: 'local' });
 
   // Reuniones
-  if (/\b(agendar|agenda|programar|convocar)\b/.test(text) || /\b(reunion|daily|planning|retro|retrospectiva|demo)\b/.test(text) && !/\btarea\b/.test(text)) {
+  if (/\b(agendar|agenda|programar|convocar)\b/.test(text) || /\b(reunion|daily|planning|retro|retrospectiva|demo|levantamiento)\b/.test(text) && !/\btarea\b/.test(text)) {
     let type: MeetingType = 'daily';
-    if (/planning|planeacion|planificacion/.test(text)) type = 'sprint_planning';
+    if (/levantamiento|requerimientos|requisitos|cliente/.test(text)) type = 'requirements';
+    else if (/planning|planeacion|planificacion/.test(text)) type = 'sprint_planning';
     else if (/retro/.test(text)) type = 'retrospective';
     else if (/\bdemo\b|review|revision de sprint/.test(text)) type = 'demo';
     const start = parseMeetingDate(text);
